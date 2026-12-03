@@ -155,7 +155,29 @@ jobs:
         run: go test ./xtunnel/
 
       - name: Assemble
-        run: ./gradlew --no-daemon app:assembleMetaRelease
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon --stacktrace app:assembleMetaRelease 2>&1 | tee gradle-build.log
+
+      # 失败时把关键错误行以 annotation 形式抛出，
+      # 这样无需登录也能通过 check-runs/annotations API 读到失败原因。
+      - name: Surface gradle errors
+        if: failure()
+        run: |
+          echo "===== 最后 60 行 ====="
+          tail -60 gradle-build.log || true
+          echo "===== 关键错误行 ====="
+          grep -nE "^e: |error:|FAILURE:|What went wrong|Caused by:|Execution failed|> Task .* FAILED|Could not|No such file" gradle-build.log \
+            | tail -40 | cut -c1-900 \
+            | while IFS= read -r line; do echo "::error::$line"; done
+
+      - name: Upload build log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          retention-days: 3
 
       - name: Collect APKs
         run: |
