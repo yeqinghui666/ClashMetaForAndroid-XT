@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"cfa/native/app"
+	"cfa/xtunnel"
 
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/config"
@@ -29,6 +30,32 @@ func logDns(cfg *config.RawConfig) {
 	}
 }
 
+// applyXTunnel 读取配置里的 xtunnel: 块并启停内嵌隧道。
+// mihomo 的 yaml 解析未开启严格字段校验，未知顶层字段会被忽略，
+// 因此这里可以安全地多解析一遍而不影响原始配置。
+func applyXTunnel(configData []byte) {
+	var wrapper struct {
+		XTunnel *xtunnel.Config `yaml:"xtunnel"`
+	}
+
+	if err := yaml.Unmarshal(configData, &wrapper); err != nil {
+		log.Warnln("[XT] parse xtunnel block: %s", err.Error())
+		return
+	}
+
+	if wrapper.XTunnel == nil {
+		xtunnel.Stop()
+		return
+	}
+
+	if err := xtunnel.Start(*wrapper.XTunnel); err != nil {
+		log.Errorln("[XT] start failed: %s", err.Error())
+		return
+	}
+
+	log.Infoln("[XT] started, socks5 at %s", xtunnel.LocalAddr())
+}
+
 func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
 	configPath := P.Join(profilePath, "config.yaml")
 
@@ -36,6 +63,8 @@ func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+
+	applyXTunnel(configData)
 
 	rawConfig, err := config.UnmarshalRawConfig(configData)
 	if err != nil {
