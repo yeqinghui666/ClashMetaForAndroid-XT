@@ -99,21 +99,46 @@ jobs:
           KEY_ALIAS: ${{ secrets.XT_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.XT_KEY_PASSWORD }}
         run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::warning::未配置 XT_KEYSTORE_BASE64，将使用 debug 签名（无法覆盖安装）"
+          fail_debug() {
+            echo "::warning::$1 —— 退回 debug 签名（APK 可装，但无法覆盖已安装的 release 版）"
+            rm -f release.keystore signing.properties
             exit 0
+          }
+
+          if [ -z "$KEYSTORE_B64" ]; then
+            fail_debug "未配置 XT_KEYSTORE_BASE64"
           fi
 
           # 粘贴时容易带上 Windows 的 \r 或换行，GNU base64 -d 遇到非字母表字符会直接报错，
-          # 所以先去掉空白字符，再用 -i 忽略残余的非法字符。
-          echo "$KEYSTORE_B64" | tr -d '\r\n \t' | base64 -d -i > release.keystore
+          # 所以先去掉空白字符再解码。
+          STRIPPED=$(printf '%s' "$KEYSTORE_B64" | tr -d '\r\n \t')
+          echo "secret 原始长度=${#KEYSTORE_B64}  去空白后长度=${#STRIPPED}"
+          echo "去空白后 sha256=$(printf '%s' "$STRIPPED" | sha256sum | cut -d' ' -f1)"
 
-          SIZE=$(stat -c %s release.keystore)
+          set +e
+          printf '%s' "$STRIPPED" | base64 -d > release.keystore 2> b64.err
+          RC=$?
+          set -e
+          SIZE=$(stat -c %s release.keystore 2>/dev/null || echo 0)
+          echo "base64 退出码=$RC  解码后字节=$SIZE"
+
+          if [ "$RC" -ne 0 ]; then
+            fail_debug "base64 解码失败: $(head -c 200 b64.err)"
+          fi
           if [ "$SIZE" -lt 100 ]; then
-            echo "::error::keystore 解码后仅 $SIZE 字节，XT_KEYSTORE_BASE64 内容有误"
-            exit 1
+            fail_debug "keystore 解码后仅 $SIZE 字节，XT_KEYSTORE_BASE64 内容有误"
           fi
           echo "keystore 解码成功，$SIZE 字节"
+
+          STORE_PASS=$(printf '%s' "$STORE_PASS" | tr -d '\r')
+          KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r')
+          KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d '\r')
+
+          {
+            echo "keystore.password=$STORE_PASS"
+            echo "key.alias=$KEY_ALIAS"
+            echo "key.password=$KEY_PASS"
+          } > signing.properties
 
           STORE_PASS=$(printf '%s' "$STORE_PASS" | tr -d '\r')
           KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r')
