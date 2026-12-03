@@ -103,7 +103,22 @@ jobs:
             echo "::warning::未配置 XT_KEYSTORE_BASE64，将使用 debug 签名（无法覆盖安装）"
             exit 0
           fi
-          echo "$KEYSTORE_B64" | base64 -d > release.keystore
+
+          # 粘贴时容易带上 Windows 的 \r 或换行，GNU base64 -d 遇到非字母表字符会直接报错，
+          # 所以先去掉空白字符，再用 -i 忽略残余的非法字符。
+          echo "$KEYSTORE_B64" | tr -d '\r\n \t' | base64 -d -i > release.keystore
+
+          SIZE=$(stat -c %s release.keystore)
+          if [ "$SIZE" -lt 100 ]; then
+            echo "::error::keystore 解码后仅 $SIZE 字节，XT_KEYSTORE_BASE64 内容有误"
+            exit 1
+          fi
+          echo "keystore 解码成功，$SIZE 字节"
+
+          STORE_PASS=$(printf '%s' "$STORE_PASS" | tr -d '\r')
+          KEY_ALIAS=$(printf '%s' "$KEY_ALIAS" | tr -d '\r')
+          KEY_PASS=$(printf '%s' "$KEY_PASS" | tr -d '\r')
+
           {
             echo "keystore.password=$STORE_PASS"
             echo "key.alias=$KEY_ALIAS"
