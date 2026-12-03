@@ -112,8 +112,7 @@ jobs:
           # 粘贴时容易带上 Windows 的 \r 或换行，GNU base64 -d 遇到非字母表字符会直接报错，
           # 所以先去掉空白字符再解码。
           STRIPPED=$(printf '%s' "$KEYSTORE_B64" | tr -d '\r\n \t')
-          echo "secret 原始长度=${#KEYSTORE_B64}  去空白后长度=${#STRIPPED}"
-          echo "去空白后 sha256=$(printf '%s' "$STRIPPED" | sha256sum | cut -d' ' -f1)"
+          echo "::warning::keystore secret 长度=${#KEYSTORE_B64} 去空白后=${#STRIPPED} sha256=$(printf '%s' "$STRIPPED" | sha256sum | cut -d' ' -f1)"
 
           set +e
           printf '%s' "$STRIPPED" | base64 -d > release.keystore 2> b64.err
@@ -154,7 +153,17 @@ jobs:
         working-directory: core/src/main/golang
         run: go test ./xtunnel/
 
+      - name: Go env diagnostics
+        working-directory: core/src/main/golang
+        run: |
+          echo "::warning::GOVERSION=$(go env GOVERSION) GOFLAGS=[$(go env GOFLAGS)] GOMOD=$(go env GOMOD) GOWORK=$(go env GOWORK)"
+          echo "::warning::go.sum sha256=$(sha256sum go.sum | cut -d' ' -f1) lines=$(wc -l < go.sum)"
+          echo "::warning::uuid=$(grep -c 'google/uuid' go.sum) websocket=$(grep -c 'gorilla/websocket' go.sum) smux=$(grep -c 'metacubex/smux' go.sum)"
+
       - name: Assemble
+        env:
+          # 允许 go 自行补 go.sum，避免插件以 -mod=readonly 运行时报 missing go.sum entry
+          GOFLAGS: -mod=mod
         run: |
           set -o pipefail
           ./gradlew --no-daemon --stacktrace app:assembleMetaRelease 2>&1 | tee gradle-build.log
