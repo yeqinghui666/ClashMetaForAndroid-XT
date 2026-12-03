@@ -15,6 +15,9 @@ concurrency:
   group: build-xt-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: write
+
 jobs:
   BuildXT:
     runs-on: ubuntu-latest
