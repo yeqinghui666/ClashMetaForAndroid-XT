@@ -9,6 +9,7 @@ import (
 	"github.com/dlclark/regexp2"
 
 	"cfa/native/common"
+	"cfa/xtunnel"
 
 	"github.com/metacubex/mihomo/common/utils"
 	"github.com/metacubex/mihomo/config"
@@ -25,6 +26,7 @@ var processors = []processor{
 	patchTun,
 	patchListeners,
 	patchProviders,
+	patchXTunnel, // must before validConfig, so a xtunnel-only profile still has proxies
 	validConfig,
 }
 
@@ -118,6 +120,37 @@ func patchProviders(cfg *config.RawConfig, profileDir string) error {
 		}
 		provider["path"] = profileDir + "/providers/" + path
 	})
+
+	return nil
+}
+
+// patchXTunnel 把内嵌隧道的本地 socks5 注入成一个普通节点。
+// 用户只写 xtunnel: 块即可，无需手写 proxies；若已有同名节点则以用户的为准。
+func patchXTunnel(cfg *config.RawConfig, _ string) error {
+	if !xtunnel.IsRunning() {
+		return nil
+	}
+
+	port := xtunnel.LocalPort()
+	if port == 0 {
+		return nil
+	}
+
+	for _, p := range cfg.Proxy {
+		if name, ok := p["name"].(string); ok && name == xtunnel.ProxyName {
+			return nil
+		}
+	}
+
+	cfg.Proxy = append(cfg.Proxy, map[string]any{
+		"name":   xtunnel.ProxyName,
+		"type":   "socks5",
+		"server": "127.0.0.1",
+		"port":   port,
+		"udp":    true,
+	})
+
+	log.Infoln("[XT] injected proxy %q -> 127.0.0.1:%d", xtunnel.ProxyName, port)
 
 	return nil
 }
