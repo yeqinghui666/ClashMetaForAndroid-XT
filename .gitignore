@@ -64,3 +64,7 @@ google-services.json
 
 # MacOS
 .DS_Store
+
+# XT local secrets
+.xt-secrets.txt
+xt.keystore
