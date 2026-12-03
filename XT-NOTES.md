@@ -24,10 +24,14 @@ CMFA 的定制分支，把 X-Tunnel 客户端内嵌进 mihomo 进程，用**一�
 
 ```yaml
 xtunnel:
-  server: wss://example.com:443/path
-  token: xxxxx
-  connections: 1
-  port: 30000
+  server: wss://example.com:443/path   # 必填，ws:// 或 wss://
+  token: xxxxx                         # 必填，走 websocket subprotocol
+  ip: 1.2.3.4,5.6.7.8                  # 可选，固定解析结果（多 IP 会均分通道）
+  connections: 3                       # 每 IP 通道数，默认 1
+  port: 30000                          # 本地 socks5 端口，默认 30000
+  block: 443                           # 可选，UDP 黑名单端口，逗号分隔
+  fallback: false                      # true = 不走 ECH（服务器不支持 ECH 时必须开）
+  insecure: false                      # true = 跳过证书校验
 
 proxy-groups:
   - name: PROXY
@@ -36,6 +40,39 @@ proxy-groups:
 ```
 
 `XT` 是保留节点名；若配置里已有同名节点，则以用户的定义为准。
+
+### 移植时改掉的两处（原版是独立 App，直接搬会出问题）
+
+1. **`prepareECH()` 原本是死循环**（DNS 不通就每 2s 无限重试）。原版在 `main()` 里阻塞
+   无所谓，但 `Start()` 现在跑在 CMFA 的配置加载路径上，会**永久卡住配置加载**。
+   已拆成 `prepareECHOnce()` + `prepareECHWithin(d)`，`Start()` 里改为后台 30s 上限预取，
+   失败只记日志 —— 拨号阶段 `buildUnifiedTLSConfig` 失败本来就会自己 `refreshECH` 重试。
+2. **`ECHPool` 没有关闭机制**。原版靠进程退出收尾，嵌入后切换配置会留下一直重连的
+   goroutine（耗电 + 泄漏）。已加 `stopCh` / `Close()`，`xtunnel.Stop()` 会一并回收，
+   `dialAndServe` 里的 `time.Sleep` 也换成可打断的 `sleepOrStop`。
+
+另外：证书池统一用 mihomo 的 `ca.GetCertPool()`（Android 上 `x509.SystemCertPool()`
+返回空池，会导致所有 wss 握手失败），4 处 `log.Fatalf` 改成记日志后返回。
+
+## 本地验证
+
+官方构建要 MetaCubeX 定制 Go + NDK 29，但**本机可以做 CI 等价的类型检查**：
+
+```bash
+cd core/src/main/golang
+export CC="$LOCALAPPDATA/Android/Sdk/ndk/27.0.12077973/toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android21-clang.cmd"
+export CXX="${CC%.cmd}++.cmd"
+GOOS=android GOARCH=arm64 CGO_ENABLED=1 go build -tags cmfa ./native/... ./xtunnel/
+```
+
+`-tags cmfa` 不能省：mihomo 的 `dns/patch_android.go` 是 `android && cmfa` 标签，
+缺了会报 `undefined: dns.UpdateSystemDNS`。
+
+纯逻辑部分（配置解析、默认值、端口/IP 拆分）有单测，可直接跑：
+
+```bash
+go test ./xtunnel/
+```
 
 ## 同步上游
 
@@ -54,15 +91,15 @@ bash scripts/sync-upstream.sh
 
 ## 构建
 
-本地编不了：官方需要 MetaCubeX 定制 Go 1.26 + NDK 29，且 Android cgo 交叉编译在
-Windows 上不现实。构建统一走 GitHub Actions：
+完整出包走 GitHub Actions（官方需要 MetaCubeX 定制 Go 1.26 + NDK 29）。本机能做的是
+CI 等价的类型检查，见上面「本地验证」。
 
 1. 推送 tag：`git tag v2.11.37-xt.1 && git push origin v2.11.37-xt.1`
 2. 或在 Actions 页面手动触发 `Build XT`，填入 tag
 
 版本号规则：`官方 versionCode × 10 + 迭代号`，例如 `2.11.37` → `211037`，`-xt.1` → `2110371`。
 
-签名需要三个 secret（缺失时自动退化为 debug 签名，无法覆盖安装）：
+签名需要四个 secret（缺失时自动退化为 debug 签名，无法覆盖安装）：
 
 - `XT_KEYSTORE_BASE64` —— keystore 文件的 base64
 - `XT_STORE_PASSWORD`

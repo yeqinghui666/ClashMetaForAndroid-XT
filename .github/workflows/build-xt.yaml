@@ -110,6 +110,10 @@ jobs:
             echo "key.password=$KEY_PASS"
           } > signing.properties
 
+      - name: Go unit tests
+        working-directory: core/src/main/golang
+        run: go test ./xtunnel/
+
       - name: Assemble
         run: ./gradlew --no-daemon app:assembleMetaRelease
 
