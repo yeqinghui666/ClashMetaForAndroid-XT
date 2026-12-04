@@ -41,18 +41,31 @@ proxy-groups:
 
 `XT` 是保留节点名；若配置里已有同名节点，则以用户的定义为准。
 
-### 移植时改掉的两处（原版是独立 App，直接搬会出问题）
+### 移植时改掉的几处（原版是独立 App，直接搬会出问题）
 
-1. **`prepareECH()` 原本是死循环**（DNS 不通就每 2s 无限重试）。原版在 `main()` 里阻塞
+1. **出站必须走 mihomo 的 dialer**（最容易踩、且症状最迷惑）。
+   CMFA 把 `VpnService.protect` 挂在 `dialer.DefaultSocketHook` 上，**只有经
+   `component/dialer` 建立的 socket 才会被 protect 而绕过 TUN**。原版 X-Tunnel 是
+   独立的 VpnService 应用、自己调 protect；直接搬进来用裸 `net.Dial`，隧道自己的
+   wss 出站会被 TUN 抓回去再交给本代理，形成「XT 拨 XT」的死循环 —— 表现为
+   `socks5 listening` / `injected proxy` 都正常，但**一条通道都建不起来**，
+   logcat 里刷屏 `[TCP] --> <服务器IP>:443 match Match using PROXY[XT]`。
+
+   所以 `client.go` 里所有出站统一走 `dialOut()`，并且 websocket 的 `NetDial`
+   **必须无条件接管**（只在配置了 `ip` 时才接管是不够的，否则 gorilla 内部的
+   `net.Dialer` 依然不受保护）。DoH 查询的 `http.Client` 也要换成带 protect 的 Transport。
+
+2. **`prepareECH()` 原本是死循环**（DNS 不通就每 2s 无限重试）。原版在 `main()` 里阻塞
    无所谓，但 `Start()` 现在跑在 CMFA 的配置加载路径上，会**永久卡住配置加载**。
    已拆成 `prepareECHOnce()` + `prepareECHWithin(d)`，`Start()` 里改为后台 30s 上限预取，
    失败只记日志 —— 拨号阶段 `buildUnifiedTLSConfig` 失败本来就会自己 `refreshECH` 重试。
-2. **`ECHPool` 没有关闭机制**。原版靠进程退出收尾，嵌入后切换配置会留下一直重连的
+
+3. **`ECHPool` 没有关闭机制**。原版靠进程退出收尾，嵌入后切换配置会留下一直重连的
    goroutine（耗电 + 泄漏）。已加 `stopCh` / `Close()`，`xtunnel.Stop()` 会一并回收，
    `dialAndServe` 里的 `time.Sleep` 也换成可打断的 `sleepOrStop`。
 
-另外：证书池统一用 mihomo 的 `ca.GetCertPool()`（Android 上 `x509.SystemCertPool()`
-返回空池，会导致所有 wss 握手失败），4 处 `log.Fatalf` 改成记日志后返回。
+4. 证书池统一用 mihomo 的 `ca.GetCertPool()`（Android 上 `x509.SystemCertPool()`
+   返回空池，会导致所有 wss 握手失败），4 处 `log.Fatalf` 改成记日志后返回。
 
 ## 本地验证
 
