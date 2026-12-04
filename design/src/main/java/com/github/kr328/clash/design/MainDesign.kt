@@ -23,6 +23,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         OpenSettings,
         OpenHelp,
         OpenAbout,
+        // CMFA-XT begin
+        CheckUpdate,
+        // CMFA-XT end
     }
 
     private val binding = DesignMainBinding
@@ -72,9 +75,16 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 this.versionName = versionName
             }
 
-            AlertDialog.Builder(context)
+            val dialog = AlertDialog.Builder(context)
                 .setView(binding.root)
                 .show()
+
+            // CMFA-XT begin
+            binding.checkUpdate.setOnClickListener {
+                dialog.dismiss()
+                requests.trySend(Request.CheckUpdate)
+            }
+            // CMFA-XT end
         }
     }
 

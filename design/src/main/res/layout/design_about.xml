@@ -36,6 +36,20 @@
                 android:layout_marginTop="@dimen/item_text_margin"
                 android:text="@{versionName}"
                 android:textAppearance="@style/TextAppearance.MaterialComponents.Body2" />
+
+            <!-- CMFA-XT begin: 官方版没有更新检查，这里是定制分支追加的入口。
+                 只做插入，不改动上面的结构，便于 rebase upstream。 -->
+            <Button
+                android:id="@+id/check_update"
+                style="@style/Widget.MaterialComponents.Button.TextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="36dp"
+                android:layout_marginTop="@dimen/item_text_margin"
+                android:minHeight="0dp"
+                android:paddingTop="0dp"
+                android:paddingBottom="0dp"
+                android:text="@string/check_update" />
+            <!-- CMFA-XT end -->
         </LinearLayout>
     </LinearLayout>
 </layout>

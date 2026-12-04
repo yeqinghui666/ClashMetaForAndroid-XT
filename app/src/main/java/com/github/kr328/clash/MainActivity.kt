@@ -21,6 +21,7 @@ import com.github.kr328.clash.util.startClashService
 import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
+import com.github.kr328.clash.xt.XtUpdater // CMFA-XT
 import com.github.kr328.clash.core.bridge.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -36,6 +37,10 @@ class MainActivity : BaseActivity<MainDesign>() {
         setContentDesign(design)
 
         design.fetch()
+
+        // CMFA-XT begin: 启动时静默检查更新（6 小时节流，仅有新版才弹窗）
+        XtUpdater.checkSilently(this, this@MainActivity)
+        // CMFA-XT end
 
         val ticker = ticker(TimeUnit.SECONDS.toMillis(1))
 
@@ -77,6 +82,10 @@ class MainActivity : BaseActivity<MainDesign>() {
                             startActivity(HelpActivity::class.intent)
                         MainDesign.Request.OpenAbout ->
                             design.showAbout(queryAppVersionName())
+                        // CMFA-XT begin
+                        MainDesign.Request.CheckUpdate ->
+                            XtUpdater.checkManually(this@MainActivity, this@MainActivity)
+                        // CMFA-XT end
                     }
                 }
                 if (clashRunning) {
