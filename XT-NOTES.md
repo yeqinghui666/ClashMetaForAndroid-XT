@@ -74,6 +74,18 @@ GOOS=android GOARCH=arm64 CGO_ENABLED=1 go build -tags cmfa ./native/... ./xtunn
 go test ./xtunnel/
 ```
 
+### 端到端自检（不依赖手机）
+
+`xtunnel/cmd/xtprobe` 会读 X-Tunnel 的 `config.ini`，在本机直接跑内嵌客户端，
+再经本地 socks5 访问一个目标。手机出问题时可先用它判断是不是隧道本身不通：
+
+```bash
+go run ./xtunnel/cmd/xtprobe \
+  -ini /path/to/config.ini -section Server0 -target www.baidu.com:80
+```
+
+正常输出会看到若干 `通道 N 就绪 (smux)`，最后是 `HTTP/1.1 200 OK`。
+
 ## 同步上游
 
 ```bash
