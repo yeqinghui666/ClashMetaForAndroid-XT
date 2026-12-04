@@ -221,7 +221,10 @@ object XtUpdater {
                 val url = "https://github.com/$REPO/releases/download/$tag/$name"
                 val size = probeSize(url)
 
-                if (size > 0) return@withContext Release(version, "", Asset(name, url, size))
+                // -1 = 存在但拿不到大小（下载时用连接自带的 contentLength）
+                if (size != 0L) {
+                    return@withContext Release(version, "", Asset(name, url, maxOf(size, 0L)))
+                }
             }
 
             null
@@ -235,6 +238,8 @@ object XtUpdater {
     /**
      * 用 `Range: bytes=0-0` 探一下这个地址存不存在，顺便拿到总大小。
      * 不用 HEAD —— 部分实现不会跟着 302 走。
+     *
+     * @return 总字节数；-1 表示存在但读不到大小；0 表示不存在
      */
     private fun probeSize(url: String): Long {
         var conn: HttpURLConnection? = null
@@ -250,10 +255,7 @@ object XtUpdater {
             if (conn.responseCode !in 200..299) return 0L
 
             // Content-Range: bytes 0-0/47983841
-            val total = conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
-
-            // contentLengthLong 是 API 24 才有的，minSdk 21 用 int 版本足够（<2GB）
-            return total ?: conn.contentLength.toLong()
+            conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: -1L
         } catch (e: Exception) {
             0L
         } finally {
