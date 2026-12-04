@@ -126,7 +126,15 @@ object XtUpdater {
 
     // ==================== 查询 GitHub ====================
 
-    private suspend fun fetchLatest(): Release? = withContext(Dispatchers.IO) {
+    /**
+     * 先走 API（能拿到 release 正文），失败再走 302 兜底。
+     *
+     * 未认证的 GitHub API 只有 60 次/小时/IP，国内运营商 NAT 下很容易被别人用光，
+     * 所以必须有一条不依赖 API 的路。
+     */
+    private suspend fun fetchLatest(): Release? = fetchViaApi() ?: fetchViaRedirect()
+
+    private suspend fun fetchViaApi(): Release? = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
 
         try {
@@ -182,6 +190,76 @@ object XtUpdater {
         return exact ?: universal
     }
 
+    /**
+     * 不依赖 API 的兜底：`/releases/latest` 是普通 302，重定向目标里带着 tag，
+     * 再按 CI 的产物命名约定拼出下载地址（`archivesBaseName = cmfa-$versionName` + ABI splits）。
+     */
+    private suspend fun fetchViaRedirect(): Release? = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+
+        try {
+            conn = (URL("https://github.com/$REPO/releases/latest").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", USER_AGENT)
+            }
+
+            if (conn.responseCode !in 300..399) return@withContext null
+
+            val tag = (conn.getHeaderField("Location") ?: return@withContext null)
+                .substringAfterLast("/tag/", "")
+
+            if (tag.isEmpty()) return@withContext null
+
+            val version = tag.removePrefix("v").trim()
+            val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a"
+
+            // 先精确 ABI，再 universal
+            for (suffix in listOf(abi, "universal")) {
+                val name = "cmfa-$version-meta-$suffix-release.apk"
+                val url = "https://github.com/$REPO/releases/download/$tag/$name"
+                val size = probeSize(url)
+
+                if (size > 0) return@withContext Release(version, "", Asset(name, url, size))
+            }
+
+            null
+        } catch (e: Exception) {
+            null
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * 用 `Range: bytes=0-0` 探一下这个地址存不存在，顺便拿到总大小。
+     * 不用 HEAD —— 部分实现不会跟着 302 走。
+     */
+    private fun probeSize(url: String): Long {
+        var conn: HttpURLConnection? = null
+
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 15_000
+                setRequestProperty("User-Agent", USER_AGENT)
+                setRequestProperty("Range", "bytes=0-0")
+            }
+
+            if (conn.responseCode !in 200..299) return 0L
+
+            // Content-Range: bytes 0-0/47983841
+            val total = conn.getHeaderField("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+
+            // contentLengthLong 是 API 24 才有的，minSdk 21 用 int 版本足够（<2GB）
+            return total ?: conn.contentLength.toLong()
+        } catch (e: Exception) {
+            0L
+        } finally {
+            conn?.disconnect()
+        }
+    }
     // ==================== 交互 ====================
 
     private suspend fun promptInstall(activity: Activity, release: Release) {
