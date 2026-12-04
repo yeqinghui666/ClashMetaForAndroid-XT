@@ -68,3 +68,6 @@ google-services.json
 # XT local secrets
 .xt-secrets.txt
 xt.keystore
+
+# CMFA-XT: 本地构建产物，不入库（否则每次 release 会把旧 APK 一起传上去）
+/out/
