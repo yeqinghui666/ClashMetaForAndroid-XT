@@ -145,7 +145,9 @@ object XtUpdater {
 
             Release(
                 version = version,
-                notes = json.optString("body").trim(),
+                // 注意：Android 的 optString 对 JSON null 会返回字符串 "null"，
+                // release 没填正文时弹窗里就会出现一个 "null"，这里必须走 opt + as?
+                notes = (json.opt("body") as? String)?.trim() ?: "",
                 asset = pickAsset(json),
             )
         } catch (e: Exception) {
@@ -293,8 +295,18 @@ object XtUpdater {
         var conn: HttpURLConnection? = null
 
         try {
-            val target = File(context.cacheDir, "update.apk")
-            if (target.exists()) target.delete()
+            // 文件名带资产名：既避免跨版本误用旧包，也避免用户授权安装后重来一次时重下 40+MB
+            val target = File(context.cacheDir, "update-${asset.name}")
+
+            if (target.exists()) {
+                if (asset.size > 0 && target.length() == asset.size) return target
+                target.delete()
+            }
+
+            // 顺手清掉历史版本留下的包，cacheDir 里不留垃圾
+            context.cacheDir
+                .listFiles { f -> f.name.startsWith("update") && f.name.endsWith(".apk") }
+                ?.forEach { if (it != target) it.delete() }
 
             conn = (URL(asset.url).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 15_000
@@ -334,7 +346,9 @@ object XtUpdater {
                 }
             }
 
-            if (target.length() < 1024) {
+            // 太小或是被截断（长度对不上 release 里登记的大小）都当作失败，
+            // 否则会把坏包丢给系统安装器
+            if (target.length() < 1024 || (asset.size > 0 && target.length() != asset.size)) {
                 target.delete()
                 return null
             }
@@ -358,12 +372,24 @@ object XtUpdater {
 
     private fun openInstallPermissionSettings(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // 部分 ROM（实测 MIUI/HyperOS）会忽略 data 里的 package:，直接落到应用列表页，
+            // 所以同时带上 EXTRA_PACKAGE_NAME，能识别的一方就会精确跳到本应用。
             runCatching {
                 context.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES)
                         .setData(Uri.parse("package:${context.packageName}"))
+                        .putExtra(Intent.EXTRA_PACKAGE_NAME, context.packageName)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+            }.onFailure {
+                // 再退一步：至少能进到本应用的详情页
+                runCatching {
+                    context.startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.parse("package:${context.packageName}"))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
             }
         }
     }
