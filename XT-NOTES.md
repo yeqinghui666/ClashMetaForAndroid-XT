@@ -13,8 +13,14 @@ CMFA 的定制分支，把 X-Tunnel 客户端内嵌进 mihomo 进程，用**一�
 | 新增 | `core/src/main/golang/xtunnel/` | 内嵌隧道客户端，监听本地 socks5 |
 | 新增 | `.github/workflows/build-xt.yaml` | 独立构建流程 |
 | 新增 | `scripts/sync-upstream.sh` | 一键同步官方更新 |
+| 新增 | `app/src/main/java/com/github/kr328/clash/xt/` | 应用内升级（本分支独有，整包新增） |
+| 新增 | `app/src/main/res/xml/update_file_paths.xml` | 升级 APK 的 FileProvider 路径 |
 | 修改 | `native/config/load.go` | 读配置里的 `xtunnel:` 块并启停隧道 |
 | 修改 | `native/config/process.go` | 把本地 socks5 注入成普通节点 `XT` |
+| 修改 | `MainActivity.kt` | 2 处插入 + 1 行 import |
+| 修改 | `MainDesign.kt` | `Request` 枚举 +1 项、`showAbout` 内插入按钮回调 |
+| 修改 | `design_about.xml` | 「关于」页插入一个检查更新按钮 |
+| 修改 | `AndroidManifest.xml` | 安装权限 + FileProvider 声明 |
 
 **mihomo submodule 一行未改**，这是能长期跟随上游的前提。
 
@@ -98,6 +104,54 @@ go run ./xtunnel/cmd/xtprobe \
 ```
 
 正常输出会看到若干 `通道 N 就绪 (smux)`，最后是 `HTTP/1.1 200 OK`。
+
+## 应用内自动升级
+
+官方 CMFA **没有**任何更新检查（配置有自动更新，那是 `update-interval` 的事，和 App 无关），
+所以升级能力完全由本分支自带，代码在 `app/src/main/java/com/github/kr328/clash/xt/XtUpdater.kt`。
+
+流程：查 `api.github.com/repos/<repo>/releases/latest` → 比版本 → 按 ABI 选包 →
+下载到 `cacheDir/update.apk` → FileProvider 交给系统安装器。
+
+几个设计点：
+
+- **节流 6 小时**。未认证的 GitHub API 限 60 次/小时/IP，每次冷启动都查会撞限流。
+  手动检查不受节流限制。
+- **「以后再说」记住版本**。点了之后该版本不再打扰，直到出现更新的版本。
+- **版本比较**先按点分数字比主版本，再比 `-xt.N`。所以上游升到 `2.11.38` 后我们打
+  `2.11.38-xt.1`，依然判定为「更新」。
+- **ABI 选择**用 `-<abi>-` 包裹匹配，否则 `x86` 会误命中 `x86_64`；匹配不到退回
+  `-universal-`。
+- **静默检查只在有新版时弹窗**，无新版/网络失败都不打扰。
+
+发布新版本时**必须**保证 release 资产文件名含 `-arm64-v8a-` / `-armeabi-v7a-` /
+`-x86-` / `-x86_64-` 或 `-universal-`，否则 App 找不到包会提示「没有可用的安装包」。
+现有 `archivesBaseName = cmfa-$versionName` + ABI splits 天然满足。
+
+覆盖安装的前提：包名与签名在所有 xt 版本间固定。签名 secret 缺失时 CI 会退化为
+debug 签名，那种包**装得上但无法覆盖**已装的 release 版。
+
+## 改动放置原则
+
+为了 `git rebase upstream/main` 尽量无痛，所有自定义代码按这个优先级放置：
+
+| 优先级 | 做法 | 冲突风险 |
+|---|---|---|
+| 1 | **新增文件/整包**（`xtunnel/`、`xt/`、`update_file_paths.xml`） | 无 |
+| 2 | **插入新行**，不改动既有行 | 低（最多行偏移） |
+| 3 | 修改既有函数体内部，**不改签名、不改结构** | 中 |
+| 4 | 重构既有布局 / 改公开函数签名 | 高，避免 |
+
+具体到升级功能：
+
+- 界面入口没有改 `showAbout` 的签名，而是复用 `Design.requests` 通道 —— 按钮点击后
+  `trySend(Request.CheckUpdate)`，由 `MainActivity` 的 `select` 分支处理。这样官方
+  后续改 `showAbout` 也不冲突。
+- `design_about.xml` 只在原 `LinearLayout` 里**追加**一个 `Button`，外层结构一行没动。
+- 所有自定义代码块用 `// CMFA-XT begin` / `// CMFA-XT end`（XML 用 `<!-- -->`）包住，
+  冲突时一眼能定位。
+- 协程由 `XtUpdater` 自己启动（`checkSilently(scope, activity)`），所以 `MainActivity`
+  连 `kotlinx.coroutines.launch` 都不用 import，只多一行 `XtUpdater` 的 import。
 
 ## 同步上游
 
