@@ -22,6 +22,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/metacubex/mihomo/component/ca"
+	mdialer "github.com/metacubex/mihomo/component/dialer"
 	"github.com/metacubex/smux"
 )
 
@@ -43,6 +44,23 @@ var cfg = GlobalConfig{
 }
 
 var bufPool = sync.Pool{New: func() any { b := make([]byte, 64*1024); return &b }}
+
+// dialOut 是所有出站连接的统一入口，必须走 mihomo 的 dialer。
+//
+// 原因：CMFA 把 VpnService.protect 挂在 dialer.DefaultSocketHook 上，只有经过
+// mihomo dialer 建出来的 socket 才会被 protect 而绕过 TUN。原版 X-Tunnel 是
+// 独立的 VpnService 应用，自己调 protect；直接搬进 CMFA 后用裸 net.Dial，
+// 隧道自己的 wss 出站会被 TUN 抓回去再交给本代理，形成「XT 拨 XT」死循环，
+// 通道永远建不起来。
+//
+// resolver 传 nil 时 mihomo 用 ProxyServerHostResolver，正是「代理服务器域名」
+// 的解析语义，符合这里的用途。
+func dialOut(network, addr string) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.DialTimeout)
+	defer cancel()
+
+	return mdialer.DialContext(ctx, network, addr)
+}
 
 // ======================== 全局参数 ========================
 
@@ -262,7 +280,7 @@ func parseSOCKS5Addr(addr string) (*SOCKS5Config, error) {
 
 func dialViaSocks5(network, addr string) (net.Conn, error) {
 	if socks5Config == nil {
-		return net.DialTimeout(network, addr, cfg.DialTimeout)
+		return dialOut(network, addr)
 	}
 	return dialViaSocks5Config(network, addr, socks5Config)
 }
@@ -271,9 +289,9 @@ func dialViaSocks5(network, addr string) (net.Conn, error) {
 // 供服务端多出口路由逻辑复用，避免继续依赖全局 socks5Config。
 func dialViaSocks5Config(network, addr string, config *SOCKS5Config) (net.Conn, error) {
 	if config == nil {
-		return net.DialTimeout(network, addr, cfg.DialTimeout)
+		return dialOut(network, addr)
 	}
-	proxyConn, err := net.DialTimeout("tcp", config.Host, cfg.DialTimeout)
+	proxyConn, err := dialOut("tcp", config.Host)
 	if err != nil {
 		return nil, fmt.Errorf("连接SOCKS5代理失败: %v", err)
 	}
@@ -430,7 +448,7 @@ func newSOCKS5UDPRelay(targetAddr string) (*SOCKS5UDPRelay, error) {
 	if socks5Config == nil {
 		return nil, errors.New("SOCKS5配置为空")
 	}
-	tcpConn, err := net.DialTimeout("tcp", socks5Config.Host, cfg.DialTimeout)
+	tcpConn, err := dialOut("tcp", socks5Config.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -774,7 +792,7 @@ func queryDNSUDP(domain, dnsServer string) (string, error) {
 
 	query := buildDNSQuery(domain, typeHTTPS)
 
-	conn, err := net.Dial("udp", dnsServer)
+	conn, err := dialOut("udp", dnsServer)
 	if err != nil {
 		return "", fmt.Errorf("连接 DNS 服务器失败: %v", err)
 	}
@@ -814,7 +832,15 @@ func queryDoH(domain, dohURL string) (string, error) {
 	}
 	req.Header.Set("Accept", "application/dns-message")
 	req.Header.Set("Content-Type", "application/dns-message")
-	client := &http.Client{Timeout: 3 * time.Second}
+	// 同样要走 mihomo dialer，否则 DoH 请求会被 TUN 抓走
+	client := &http.Client{
+		Timeout: 3 * time.Second,
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				return mdialer.DialContext(ctx, network, addr)
+			},
+		},
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -996,18 +1022,18 @@ func (s *ClientSession) removeChannel(id uint64, current *WSChannel) {
 func dialTCPWithStrategy(addr string, strategy byte) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		return net.DialTimeout("tcp", addr, cfg.DialTimeout)
+		return dialOut("tcp", addr)
 	}
 
 	if ip := net.ParseIP(host); ip != nil {
-		return net.DialTimeout("tcp", addr, cfg.DialTimeout)
+		return dialOut("tcp", addr)
 	}
 
 	if strategy == IPStrategyIPv4Only {
-		return net.DialTimeout("tcp4", addr, cfg.DialTimeout)
+		return dialOut("tcp4", addr)
 	}
 	if strategy == IPStrategyIPv6Only {
-		return net.DialTimeout("tcp6", addr, cfg.DialTimeout)
+		return dialOut("tcp6", addr)
 	}
 
 	if strategy == IPStrategyPv4Pv6 || strategy == IPStrategyPv6Pv4 {
@@ -1055,10 +1081,10 @@ func dialTCPWithStrategy(addr string, strategy byte) (net.Conn, error) {
 		}
 
 		target := net.JoinHostPort(selected.String(), port)
-		return net.DialTimeout("tcp", target, cfg.DialTimeout)
+		return dialOut("tcp", target)
 	}
 
-	return net.DialTimeout("tcp", addr, cfg.DialTimeout)
+	return dialOut("tcp", addr)
 }
 
 func resolveUDPWithStrategy(addr string, strategy byte) (*net.UDPAddr, error) {
@@ -1633,14 +1659,20 @@ func dialWebSocketWithECH(addr string, retries int, ip string, clientID string, 
 		if token != "" {
 			dialer.Subprotocols = []string{token}
 		}
-		if ip != "" {
-			dialer.NetDial = func(network, address string) (net.Conn, error) {
-				_, port, _ := net.SplitHostPort(address)
-				if host, p, err := net.SplitHostPort(ip); err == nil {
-					return net.DialTimeout(network, net.JoinHostPort(host, p), cfg.DialTimeout)
-				}
-				return net.DialTimeout(network, net.JoinHostPort(ip, port), cfg.DialTimeout)
+		// 无论是否指定 ip 都必须接管拨号：gorilla 内部的 net.Dialer 不经过
+		// mihomo 的 dialer，socket 拿不到 VpnService.protect，隧道自己的 wss
+		// 出站会被 TUN 抓回去再交给本代理，形成自捕获死循环。
+		dialer.NetDial = func(network, address string) (net.Conn, error) {
+			if ip == "" {
+				return dialOut(network, address)
 			}
+
+			_, port, _ := net.SplitHostPort(address)
+			if host, p, err := net.SplitHostPort(ip); err == nil {
+				return dialOut(network, net.JoinHostPort(host, p))
+			}
+
+			return dialOut(network, net.JoinHostPort(ip, port))
 		}
 		return dialer
 	}
