@@ -373,4 +373,23 @@
     <string name="shortcut_start_long">Start Clash service</string>
     <string name="shortcut_stop_short">Stop Clash</string>
     <string name="shortcut_stop_long">Stop Clash service</string>
+
+    <!-- CMFA-XT begin: 应用内升级（官方版无此功能，仅本定制分支使用） -->
+    <string name="check_update">Check for updates</string>
+    <string name="update_found_title">Update available</string>
+    <string name="update_found_message">Current version: %1$s\nNew version: %2$s</string>
+    <string name="update_install">Download and install</string>
+    <string name="update_later">Later</string>
+    <string name="update_up_to_date">Already up to date (%s)</string>
+    <string name="update_check_failed">Failed to check for updates. Please check your network.</string>
+    <string name="update_no_asset">No matching APK found in this release.</string>
+    <string name="update_downloading_title">Downloading update</string>
+    <string name="update_downloading">%d%%</string>
+    <string name="update_downloading_unknown">Downloading…</string>
+    <string name="update_download_failed">Download failed. Please try again.</string>
+    <string name="update_permission_title">Permission required</string>
+    <string name="update_permission_message">This app needs permission to install unknown apps. Please allow it in the settings, then try again.</string>
+    <string name="update_go_settings">Go to settings</string>
+    <string name="update_install_failed">Failed to launch the installer.</string>
+    <!-- CMFA-XT end -->
 </resources>
