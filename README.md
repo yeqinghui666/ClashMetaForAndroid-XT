@@ -1,87 +1,292 @@
-## Clash Meta for Android
+# CMFA-XT
 
-A Graphical user interface of [Clash.Meta](https://github.com/MetaCubeX/Clash.Meta) for Android
+一个 App 同时搞定三件事：**mihomo 分流** + **X-Tunnel 隧道出口** + **Tailscale 内网直连**。
 
-### Feature
+Android 只允许同时存在一个 VPN，所以把隧道客户端直接内嵌进 mihomo 进程，
+不再需要「先开 Tailscale 再开 Clash」那种来回切的折腾。
 
-Feature of [Clash.Meta](https://github.com/MetaCubeX/Clash.Meta)
+基于 [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid) 定制，
+内核跟随上游自动更新，App 自身也支持应用内升级。
 
-[<img src="https://fdroid.gitlab.io/artwork/badge/get-it-on.png"
-     alt="Get it on F-Droid"
-     height="80">](https://f-droid.org/packages/com.github.metacubex.clash.meta/)
+---
 
-### Requirement
+## 一、装哪个包
 
-- Android 5.0+ (minimum)
-- Android 7.0+ (recommend)
-- `armeabi-v7a` , `arm64-v8a`, `x86` or `x86_64` Architecture
+到 [Releases](../../releases/latest) 页面，按手机架构选：
 
-### Build
+| 你的设备 | 选这个文件 |
+|---|---|
+| 绝大多数手机（2016 年之后的基本都是） | `cmfa-<版本>-meta-arm64-v8a-release.apk` |
+| 很老的 32 位手机 | `cmfa-<版本>-meta-armeabi-v7a-release.apk` |
+| 电脑上的安卓模拟器（64 位） | `cmfa-<版本>-meta-x86_64-release.apk` |
+| 模拟器（32 位） | `cmfa-<版本>-meta-x86-release.apk` |
+| **不确定** | `cmfa-<版本>-meta-universal-release.apk` |
 
-1. Update submodules
+不确定架构就看：**设置 → 关于手机 → 处理器**，写着 `arm64` / `aarch64` 的选第一个就行。
+`universal` 包大一些（约 118MB）但任何设备都能装，代价只是体积。
 
-   ```bash
-   git submodule update --init --recursive
-   ```
+> 包名是 `com.github.metacubex.clash.xt`，和官方 CMFA 不冲突，可以共存。
+> 出问题时能随时退回官方版，不用卸载重装。
 
-2. Install **OpenJDK 11**, **Android SDK**, **CMake** and **Golang**
+---
 
-3. Create `local.properties` in project root with
+## 二、第一次用，五步
 
-   ```properties
-   sdk.dir=/path/to/android-sdk
-   ```
+### 第 1 步：安装
 
-4. (Optional) Custom app package name. Add the following configuration to `local.properties`.
+点开下载好的 APK 安装。小米/红米（MIUI、HyperOS）会多弹两次确认：
 
-   ```properties
-   # config your ownn applicationId, or it will be 'com.github.metacubex.clash'
-   custom.application.id=com.my.compile.clash
-   # remove application id suffix, or the applicaion id will be 'com.github.metacubex.clash.alpha'
-   remove.suffix=true
+1. 「未经安全审核的应用」→ 选**继续安装**
+2. 「未验证的开发者」→ 选**仍然安装**
+3. 可能还要指纹或图案验证
 
-5. Create `signing.properties` in project root with
+这是系统安全门，装任何第三方 App 都会遇到，不是这个 App 有问题。
 
-   ```properties
-   keystore.path=/path/to/keystore/file
-   keystore.password=<key store password>
-   key.alias=<key alias>
-   key.password=<key password>
-   ```
+### 第 2 步：给通知权限
 
-6. Build
+第一次打开会要求通知权限，**一定要给**。
 
-   ```bash
-   ./gradlew app:assembleAlphaRelease
-   ```
+原因：App 靠一个常驻通知维持后台运行。不给的话，锁屏几分钟后系统就会把代理进程杀掉，
+表现为「明明开着但网页打不开」。
 
-### Automation
+### 第 3 步：导入配置
 
-APP package name is `com.github.metacubex.clash.meta`
+打开 App，底部点 **配置** → 右下角 **+** → 选导入方式：
 
-- Toggle Clash.Meta service status
-  - Send intent to activity `com.github.kr328.clash.ExternalControlActivity` with action `com.github.metacubex.clash.meta.action.TOGGLE_CLASH`
-- Start Clash.Meta service
-  - Send intent to activity `com.github.kr328.clash.ExternalControlActivity` with action `com.github.metacubex.clash.meta.action.START_CLASH`
-- Stop Clash.Meta service
-  - Send intent to activity `com.github.kr328.clash.ExternalControlActivity` with action `com.github.metacubex.clash.meta.action.STOP_CLASH`
-- Import a profile
-  - URL Scheme `clash://install-config?url=<encoded URI>` or `clashmeta://install-config?url=<encoded URI>`
+| 方式 | 什么时候用 |
+|---|---|
+| **从 URL 导入** | 你有订阅链接，粘贴进去即可 |
+| **从文件导入** | 配置是本地 `.yaml` / `.yml` 文件 |
+| **扫二维码** | 配置生成了二维码 |
 
-### Contribution and Project Maintenance
+> **重要**：这个 App 的隧道功能依赖配置里的 `xtunnel:` 块。用官方订阅或别家的配置，
+> 能正常当普通 Clash 用，但**不会有 `XT` 这个节点**。
+> 要用隧道，得用带 `xtunnel:` 块的配置（见文末「配置里的隧道块」）。
 
-#### Meta Kernel
+导入后回到配置列表，**点一下你刚导入的那条**让它变成「已激活」。
+列表里如果有多条同名配置，注意选**最新导入的那条**——老配置留在那里不会自动失效，
+选错了会以为改动没生效。
 
-- CMFA uses the kernel from `android-real` branch under `MetaCubeX/Clash.Meta`, which is a merge of the main `Alpha` branch and `android-open`.
-  - If you want to contribute to the kernel, make PRs to `Alpha` branch of the Meta kernel repository.
-  - If you want to contribute Android-specific patches to the kernel, make PRs to  `android-open` branch of the Meta kernel repository.
+### 第 4 步：选节点
 
-#### Maintenance
+点底部 **代理**，会看到策略组。
 
-- When `MetaCubeX/Clash.Meta` kernel is updated to a new version, the `Update Dependencies` actions in this repo will be triggered automatically.
-  - It will pull the new version of the meta kernel, update all the golang dependencies, and create a PR without manual intervention.
-  - If there is any compile error in PR, you need to fix it before merging. Alternatively, you may merge the PR directly.
-- Manually triggering `Build Pre-Release` actions will compile and publish a `PreRelease` version.
-- Manually triggering `Build Release` actions will compile, tag and publish a `Release` version.
-  - You must fill the blank `Release Tag` with the tag you want to release in the format of `v1.2.3`.
-  - `versionName` and `versionCode` in `build.gradle.kts` will be automatically bumped to the tag you filled above.
+- **🚀 节点选择**：总开关，下面的分组规则都从这里继承
+- **♻️ 新加坡 / 香港 / 首尔…**：按地区分的自动测速组，App 会自己挑延迟最低的
+- **XT**：手机内置隧道（走 X-Tunnel 服务端）
+
+普通用法：**🚀 节点选择** 保持默认，或者手动选一个地区组，就不用管了。
+
+### 第 5 步：启动
+
+回到首页，点 **点此启动**。首次会弹系统 VPN 授权，点**确定**。
+
+状态变成「已运行」就成了。验证一下：浏览器打开 `https://www.google.com`。
+
+---
+
+## 三、在家走网关，出门走手机，怎么配
+
+先讲清楚原理，再讲怎么配。
+
+### 两种出口的区别
+
+配置里有两类节点，长得像但完全不是一回事：
+
+| 节点 | 实际是什么 | 什么时候能用 |
+|---|---|---|
+| `XT_新加坡`、`XT_香港`… | socks5 连到 **`192.168.168.4`**，也就是你家里那台网关 | **只有连家里 WiFi 时可达** |
+| `XT` | App 内嵌隧道，直接连公网服务器 | 任何时候 |
+| `新加坡_HY2(IP)` 等 | 普通公网节点 | 任何时候 |
+
+所以「在家用网关、出门用手机」这件事，本质是**让 App 自己判断 `192.168.168.4` 通不通**。
+
+### 现在的行为
+
+地区组（`♻️ 新加坡` 这类）是 `url-test` 类型：每 180 秒给组里每个节点发一次
+`generate_204` 请求，把不通的剔除、从剩下的里挑延迟最低的。
+
+因为 `XT_新加坡` 和公网节点混在同一个组里，效果自然是：
+
+- **在家**：`XT_新加坡` 走局域网，延迟只有几毫秒 → 被选中，走网关 ✅
+- **出门**：`XT_新加坡` 连不上，5 秒超时后被剔除 → 自动落到公网节点 ✅
+
+也就是说「有网关走网关、没网关自动跳过」**这一层已经生效**，不需要手动切。
+
+### 如果你要的是「出门固定走手机隧道 XT」
+
+上面那套会自动落到公网节点，而不是 `XT`。想让出门固定走内嵌隧道，
+在配置里加一个 `fallback` 组，插到 `proxy-groups` 最前面：
+
+```yaml
+proxy-groups:
+  - name: 🏠 网关优先
+    type: fallback          # 按顺序试，用第一个通的
+    url: https://www.gstatic.com/generate_204
+    interval: 60
+    timeout: 3000
+    proxies:
+      - XT_新加坡           # 在家：局域网，几毫秒
+      - XT                  # 出门：内嵌隧道
+```
+
+然后把 **🚀 节点选择** 的 `proxies` 里 `XT` 换成 `🏠 网关优先`：
+
+```yaml
+  - name: 🚀 节点选择
+    type: select
+    proxies:
+      - 🏠 网关优先         # ← 加这一行
+      - ♻️ 洛杉矶
+      - ♻️ 新加坡
+```
+
+`fallback` 和 `url-test` 的区别：`url-test` 选**延迟最低**的，`fallback` 选**顺序最靠前且可用**的。
+要「网关绝对优先，不行才用手机」，就用 `fallback`。
+
+> 改完配置要重新导入一次（或者编辑已导入的配置），App 不会自动读本地文件的改动。
+
+### Tailscale 呢
+
+配置里 `100.64.0.0/10`（Tailscale 网段）走的是 **🎯 全球直连**，也就是流量不进代理，
+直接由系统交给 Tailscale 处理。这样访问家里的 NAS、路由器、内网设备都能通。
+
+前提是手机上装了 Tailscale 并登录了同一个 tailnet。注意：**Tailscale 自己也要占 VPN 槽位**，
+和这个 App 二选一。所以内网访问靠的是 mihomo 直连规则，不是同时开两个 VPN。
+
+---
+
+## 四、24 小时开着，费电吗
+
+会，但比想象中小。分清楚三部分：
+
+### 1. VPN 常驻本身：几乎不耗
+
+Android 的 VPN 就是一个 tun 虚拟网卡。没有流量经过时，CPU 是睡眠的，
+这部分开销可以忽略。真正耗电的是下面两件事。
+
+### 2. 隧道的保活探测：这是主要来源
+
+`xtunnel` 每条通道**每 2 秒**发一次 RTT 探测包（`RTTProbeTimeout = 2s`）。
+
+按默认 1 条通道算，一天约 **4.3 万次**小包往返。这个包很小（几十字节），
+但它会周期性唤醒 CPU 和射频模块，**没法进入深度睡眠**。
+
+配置里 `connections: 3` 且配了多个 `ip` 的话，探测次数会成倍增加：
+
+```
+探测频率 = 通道数 × IP 数 / 2 秒
+```
+
+如果你对续航敏感，把 `connections` 保持默认 `1`，不要为了「多线程更快」盲目调大。
+
+### 3. 策略组测速：每 1.5～3 分钟一轮
+
+`url-test` 组每 90～180 秒对组内每个节点发一次 `generate_204`。
+组里有 20 个节点就是每 3 分钟 20 个请求。空闲时这部分流量一天大概几 MB，
+耗电占比不大，但也是持续的唤醒源。
+
+### 实际感受
+
+| 场景 | 大致感受 |
+|---|---|
+| 屏幕亮着正常上网 | 和不开代理差不多，流量本身才是大头 |
+| 息屏待机 | 比不开代理多耗一些，主要来自 2 秒一次的心跳 |
+| 一晚上（8 小时） | 通常几个百分点，具体看机型 |
+
+### 省电建议
+
+1. **不用的时候关掉**。首页点一下就能停，这是最有效的。
+2. **`connections` 别调大**，默认 1 就够。
+3. **别把 `url-test` 的 `interval` 设得太小**，180 秒是合理值。
+4. **关掉电池优化限制**：设置 → 应用 → CMFA-XT → 省电策略 → **无限制**。
+   注意这是反直觉的——限制它反而更耗电，因为系统会反复杀掉再重启代理进程，
+   每次重启都要重建隧道和做一轮测速。
+5. **不要在开着代理时同时跑 Tailscale 的 exit node**，那是双份开销。
+
+---
+
+## 五、自动升级
+
+不用手动更新。App 每 6 小时（且距上次检查超过 6 小时）在启动时静默查一次新版本，
+**只有发现新版才弹窗**，没有新版或网络失败都不打扰。
+
+也可以手动查：**关于 → 检查更新**。
+
+发现新版后的流程：点「下载并安装」→ 看进度 → 下载完自动拉起系统安装器 → 确认安装。
+
+小米/红米会多两道确认（同第一次安装），这是系统行为。
+如果提示「没有安装权限」，App 会引导你去开启，开启后回来再点一次即可，
+**已下载的包会复用，不会重新下 40 多 MB**。
+
+点过「以后再说」的版本不会反复打扰，直到出现更新的版本。
+
+---
+
+## 六、出问题了
+
+### 启动后网页打不开
+
+按顺序排查：
+
+1. **看首页状态**是不是「已运行」，不是就点启动
+2. **看代理页**选中的节点是不是红的（不可用），换一个
+3. **看日志页**有没有报错
+4. 在家时确认手机连的是**家里 WiFi**（`192.168.168.4` 那个网段）
+
+### 锁屏一段时间后断网
+
+通知权限没给，或者被系统省电策略杀了。按第四节第 4 条设置「无限制」。
+
+### 检查更新提示「检查失败」
+
+GitHub 的未认证 API 限制是 **60 次/小时/IP**，运营商共享出口 IP 时可能被别人用光。
+App 有兜底路径会自动重试，稍后再试通常就好。手动检查不受 6 小时节流限制。
+
+### 装了新版但版本号没变
+
+下载的包和已装版本的签名不一致。正常情况所有 xt 版本用同一个签名，
+如果 CI 的签名 secret 缺失会退化成 debug 签名，那种包**能装但覆盖不了**。
+遇到就卸载重装一次。
+
+---
+
+## 附：配置里的隧道块
+
+要用内嵌隧道，配置里需要一个顶层 `xtunnel:` 块，`XT` 节点会自动出现，
+不用手写 `proxies`：
+
+```yaml
+xtunnel:
+  server: wss://example.com:443/path   # 必填，ws:// 或 wss://
+  token: xxxxx                         # 必填，走 websocket subprotocol
+  ip: 1.2.3.4,5.6.7.8                  # 可选，固定解析结果（多 IP 会均分通道）
+  connections: 3                       # 每 IP 通道数，默认 1
+  port: 30000                          # 本地 socks5 端口，默认 30000
+  block: 443                           # 可选，UDP 黑名单端口，逗号分隔
+  fallback: false                      # true = 不走 ECH（服务器不支持 ECH 时必须开）
+  insecure: false                      # true = 跳过证书校验
+```
+
+`XT` 是保留节点名。如果配置里已经定义了同名节点，以你自己的定义为准。
+
+---
+
+## 开发者
+
+改动与上游的差异、构建方式、同步策略、本地验证方法，都在 [XT-NOTES.md](XT-NOTES.md)。
+
+构建走 GitHub Actions（需要 MetaCubeX 定制 Go 和 NDK 29），本地只能做类型检查：
+
+```bash
+cd core/src/main/golang
+GOOS=android GOARCH=arm64 CGO_ENABLED=1 go build -tags cmfa ./native/... ./xtunnel/
+go test ./xtunnel/
+```
+
+---
+
+## 致谢
+
+- [ClashMetaForAndroid](https://github.com/MetaCubeX/ClashMetaForAndroid) —— 上游项目
+- [Clash.Meta](https://github.com/MetaCubeX/mihomo) —— 内核
