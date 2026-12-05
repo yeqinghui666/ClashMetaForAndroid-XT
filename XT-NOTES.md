@@ -42,6 +42,9 @@ xtunnel:
   block: 443                           # 可选，UDP 黑名单端口，逗号分隔
   fallback: false                      # true = 不走 ECH（服务器不支持 ECH 时必须开）
   insecure: false                      # true = 跳过证书校验
+  probe:                               # 可选，网关探测（见下节）
+    - "192.168.168.9:7890"
+    - "10.0.0.6:7890"
 
 proxy-groups:
   - name: PROXY
@@ -50,6 +53,50 @@ proxy-groups:
 ```
 
 `XT` 是保留节点名；若配置里已有同名节点，则以用户的定义为准。
+
+### 网关探测：隧道按需启停
+
+隧道即使空闲也会**每通道每 2 秒**发一次 RTT 探测（`RTTProbeTimeout = 2s`），
+`connections: 3` × 3 个 IP 就是 9 条通道，待机耗电主要来自这里。
+
+`probe` 让隧道在有局域网网关可用时完全不跑：
+
+```yaml
+xtunnel:
+  probe:
+    - "192.168.168.9:7890"   # 本网络网关
+    - "10.0.0.6:7890"        # 备用网关
+```
+
+行为：
+
+| 网关状态 | 隧道 |
+|---|---|
+| 任一可达 | **不启动**，只挂一个 15 秒一次的 TCP 探测 |
+| 全部不可达 | 启动隧道（出门场景） |
+| 运行中网关恢复 | 自动挂起，回收连接池与 RTT 探测 |
+
+配合 `fallback` 策略组用才完整：
+
+```yaml
+- name: 🏠 网关优先
+  type: fallback
+  url: https://www.gstatic.com/generate_204
+  interval: 60
+  timeout: 3000
+  proxies: [GW_Home, GW_Alt, XT]
+```
+
+`fallback` 按顺序取第一个可用的：网关通了走网关，都不通才落到 `XT`。
+
+三个实现细节：
+
+- **探测是异步的**。`Start()` 跑在 CMFA 的配置加载路径上，同步探测会拖慢启动；
+  所以 `Start()` 直接返回，由后台 goroutine 首次判定，`probeTimeout` 取 800ms。
+- **隧道挂起时仍注入占位节点**。`patchXTunnel` 以前在 `!IsRunning()` 时直接返回，
+  策略组里引用的 `XT` 就会 "proxy XT not found" 启动失败。现在改用
+  `ConfiguredPort()`（未运行时返回配置端口），占位端口无人监听，`fallback` 探测自然跳过。
+- **`Stop()` 必须一起停监控**，否则停掉服务后监控还会把隧道重新拉起来。
 
 ### 移植时改掉的几处（原版是独立 App，直接搬会出问题）
 
