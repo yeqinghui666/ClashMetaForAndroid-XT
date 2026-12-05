@@ -181,6 +181,24 @@ debug 签名，那种包**装得上但无法覆盖**已装的 release 版。
 
 ## 同步上游
 
+**默认是自动的**：`.github/workflows/sync-upstream.yaml` 每天 UTC 02:00（北京 10:00）
+检查一次上游，流程是
+
+```
+fetch upstream → 上游有变化？
+  → main 快进到 upstream/main 并推送
+  → xt rebase 到 main
+  → 按「上游版本 + 迭代号」打 tag（如 v2.11.38-xt.1）
+  → 推 tag
+  → gh workflow run build-xt.yaml -f release-tag=<tag>   # 触发构建并发 release
+```
+
+上游无变化则直接跳过，不产生任何提交。
+
+冲突时 rebase 立即中止、**不推送任何内容**，并开一个 issue 通知。线上版本不受影响。
+
+需要人工处理时，本地跑脚本：
+
 ```bash
 bash scripts/sync-upstream.sh
 ```
@@ -188,10 +206,30 @@ bash scripts/sync-upstream.sh
 脚本做四件事：拉取 upstream、快进 main、把 xt rebase 到 main、同步 submodule。
 冲突时脚本会停下来给出提示，改动面小，通常直接 `git rebase --continue` 即可。
 
+### 两个必须知道的前提
+
+1. **仓库默认分支必须是 `xt`**。`schedule` 和 `workflow_dispatch` 都只认默认分支上的
+   工作流文件；默认分支是 `main` 的话，定时任务根本不会跑，`gh workflow run` 也会 404。
+   而 `main` 必须保持上游的纯镜像（脚本用 `merge --ff-only`），不能往里加文件。
+2. **用 GITHUB_TOKEN 推的 tag 不会触发 `push` 事件的工作流**（GitHub 防递归），
+   所以同步流程里必须显式 `gh workflow run`，不能指望推 tag 自动开构建。
+
+### versionCode 必须单调递增
+
+公式按位拼接：`major(1位) minor(2位) patch(3位) rev(3位)`
+
+```
+2.11.37-xt.14 → 211037014
+2.11.38-xt.1  → 211038001   ← 上游升版后仍然更大
+```
+
+早期用的是 `base*10+rev`，上游升版时会倒退（`2110384` → `2110381`），
+Android 直接拒绝安装，等于自动升级在上游升级那一刻断掉。已修正。
+
 分支约定：
 
 - `main` —— 严格镜像 `upstream/main`，永远不提交
-- `xt` —— 唯一有提交的分支
+- `xt` —— 唯一有提交的分支（默认分支）
 - 版本号不提交，构建时由 CI 临时改写（避免与官方 CI 的 version bump 冲突）
 
 ## 构建
