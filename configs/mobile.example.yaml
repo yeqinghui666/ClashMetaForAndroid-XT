@@ -1,0 +1,458 @@
+mixed-port: 7890
+mode: rule
+log-level: info
+allow-lan: false
+ipv6: false
+tcp-concurrent: true
+unified-delay: true
+hosts:
+  time.android.com: 203.107.6.88
+  time.facebook.com: 203.107.6.88
+  localhost: 127.0.0.1
+  oa.skyallhere.com: 172.20.99.135
+  sales.skyallhere.com: 172.20.99.76
+  sales-gw.skyallhere.com: 172.20.99.76
+  obs.skyallhere.com: 172.20.99.229
+dns:
+  enable: true
+  prefer-h3: false
+  use-hosts: true
+  use-system-hosts: true
+  respect-rules: true
+  ipv6: false
+  enhanced-mode: redir-host
+  default-nameserver:
+  - 222.172.200.68
+  - 223.5.5.5
+  - 119.29.29.29
+  nameserver:
+  - https://dns.alidns.com/dns-query
+  - https://doh.pub/dns-query
+  fallback:
+  - https://cloudflare-dns.com/dns-query#♻️ 首尔
+  - https://dns.google/dns-query#♻️ 洛杉矶
+  - https://dns.quad9.net/dns-query#♻️ 春川
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+  nameserver-policy:
+    geosite:category-ads-all:
+    - rcode://refused
+    geosite:private:
+    - 222.172.200.68
+    - 223.5.5.5
+    - 119.29.29.29
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+    geosite:tencent:
+    - 119.29.29.29
+    - https://doh.pub/dns-query
+    geosite:alibaba:
+    - 223.5.5.5
+    - https://dns.alidns.com/dns-query
+    geosite:tailscale:
+    - https://cloudflare-dns.com/dns-query#♻️ 首尔
+    - https://dns.quad9.net/dns-query#♻️ 春川
+    geosite:google-play:
+    - https://cloudflare-dns.com/dns-query#🛒 Google_Play
+    - https://dns.quad9.net/dns-query#🛒 Google_Play
+    geosite:google-cn:
+    - https://cloudflare-dns.com/dns-query#🛒 Google_Play
+    - https://dns.quad9.net/dns-query#🛒 Google_Play
+    geosite:googlefcm:
+    - https://cloudflare-dns.com/dns-query#🛒 Google_Play
+    - https://dns.quad9.net/dns-query#🛒 Google_Play
+    services.googleapis.cn:
+    - https://cloudflare-dns.com/dns-query#🛒 Google_Play
+    - https://dns.quad9.net/dns-query#🛒 Google_Play
+    services.googleapis.com:
+    - https://cloudflare-dns.com/dns-query#🛒 Google_Play
+    - https://dns.quad9.net/dns-query#🛒 Google_Play
+    geosite:github:
+    - https://dns.google/dns-query#🐙 GitHub
+    - https://cloudflare-dns.com/dns-query#🐙 GitHub
+    - https://dns.quad9.net/dns-query#🐙 GitHub
+    geosite:docker:
+    - https://dns.google/dns-query#🐳 Docker
+    - https://cloudflare-dns.com/dns-query#🐳 Docker
+    - https://dns.quad9.net/dns-query#🐳 Docker
+    geosite:openai:
+    - https://cloudflare-dns.com/dns-query#👽 ChatGPT
+    - https://dns.quad9.net/dns-query#👽 ChatGPT
+    geosite:google-gemini:
+    - https://cloudflare-dns.com/dns-query#👽 Google_AI
+    - https://dns.quad9.net/dns-query#👽 Google_AI
+    geosite:anthropic:
+    - https://cloudflare-dns.com/dns-query#👽 Claude_AI
+    - https://dns.quad9.net/dns-query#👽 Claude_AI
+    +.nvda.ws:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.nvidia.com:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.nvcr.io:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.hcaptcha.com:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.cloudfront.net:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.akamaized.net:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    +.cdn.cookielaw.org:
+    - https://cloudflare-dns.com/dns-query#👽 NVIDIA_AI
+    - https://dns.quad9.net/dns-query#👽 NVIDIA_AI
+    geosite:category-ai-!cn:
+    - https://cloudflare-dns.com/dns-query#👽 其他_AI
+    - https://dns.quad9.net/dns-query#👽 其他_AI
+    geosite:youtube:
+    - https://dns.google/dns-query#🚇 油管视频
+    - https://cloudflare-dns.com/dns-query#🚇 油管视频
+    - https://dns.quad9.net/dns-query#🚇 油管视频
+    geosite:telegram:
+    - https://dns.google/dns-query#📲 电报信息
+    - https://cloudflare-dns.com/dns-query#📲 电报信息
+    - https://dns.quad9.net/dns-query#📲 电报信息
+    geosite:gfw:
+    - https://cloudflare-dns.com/dns-query#🧱 GFW
+    - https://dns.quad9.net/dns-query#🧱 GFW
+  direct-nameserver:
+  - 223.5.5.5
+  - 119.29.29.29
+  - https://dns.alidns.com/dns-query
+  - https://doh.pub/dns-query
+  direct-nameserver-follow-policy: true
+  proxy-server-nameserver:
+  - https://cloudflare-dns.com/dns-query
+  - https://dns.google/dns-query
+  - https://dns.quad9.net/dns-query
+xtunnel:
+  server: wss://example.com:443/path
+  token: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+  ip: 1.2.3.4,5.6.7.8
+  connections: 3
+  port: 30000
+  block: '443'
+  fallback: true
+  insecure: false
+  probe:
+  - "192.168.168.9:7890"   # 本网络网关（家庭/办公 WiFi）
+  - "10.0.0.6:7890"        # 备用网关（另一个网络）
+proxies:
+- name: GW_Home
+  type: socks5
+  server: wss://example.com:443/path
+  port: 7890
+  udp: true
+- name: GW_Alt
+  type: socks5
+  server: wss://example.com:443/path
+  port: 7890
+  udp: true
+proxy-groups:
+# CMFA-XT: 网关优先。fallback 按顺序取第一个可用的：
+#   在家/办公 → GW_Home 可达，走本网络网关
+#   另一个网 → GW_Home 不通，落到 GW_Alt
+#   都不通   → 落到 XT（内嵌隧道，此时 xtunnel 才会真正启动）
+- name: 🏠 网关优先
+  type: fallback
+  url: https://www.gstatic.com/generate_204
+  interval: 60
+  timeout: 3000
+  proxies:
+  - GW_Home
+  - GW_Alt
+  - XT
+
+# 总开关：默认用网关优先，也可以手动钉死某个出口
+- name: 🚀 节点选择
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 春川
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 洛杉矶
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 首尔
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 阿姆斯特丹
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 新加坡
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: ♻️ 香港
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🛒 Google_Play
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🐙 GitHub
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🐳 Docker
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 👽 ChatGPT
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 👽 Google_AI
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 👽 Claude_AI
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 👽 NVIDIA_AI
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 👽 其他_AI
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🚇 油管视频
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 📲 电报信息
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🧱 GFW
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+
+- name: 🎯 全球直连
+  type: select
+  proxies:
+  - DIRECT
+
+- name: ☠ 全球拦截
+  type: select
+  proxies:
+  - REJECT
+
+- name: 🐟 漏网之鱼
+  type: select
+  proxies:
+  - 🏠 网关优先
+  - GW_Home
+  - GW_Alt
+  - XT
+  - DIRECT
+rule-providers:
+  nodecidr:
+    type: inline
+    behavior: ipcidr
+    payload:
+    - 158.180.95.26/32
+    - 146.56.41.87/32
+    - 198.46.200.162/32
+    - 194.29.187.101/32
+    - 134.98.145.44/32
+  resiliocidr:
+    type: inline
+    behavior: ipcidr
+    payload:
+    - 23.111.157.86/32
+    - 66.165.233.194/32
+    - 66.206.5.74/32
+    - 66.165.255.194/32
+  routeexclude_private:
+    type: file
+    behavior: ipcidr
+    path: ./ruleset/route_exclude_private.yaml
+  routeexclude_cncidr:
+    type: file
+    behavior: ipcidr
+    path: ./ruleset/route_exclude_cn.yaml
+  tailscalecidr:
+    type: file
+    behavior: ipcidr
+    path: ./ruleset/tailscale_derp.yaml
+rules:
+- IP-CIDR,222.172.200.68/32,🎯 全球直连,no-resolve
+- IP-CIDR,223.5.5.5/32,🎯 全球直连,no-resolve
+- IP-CIDR,119.29.29.29/32,🎯 全球直连,no-resolve
+- IP-CIDR,8.8.8.8/32,♻️ 洛杉矶
+- IP-CIDR,1.1.1.1/32,♻️ 首尔
+- IP-CIDR,9.9.9.9/32,♻️ 春川
+- IP-CIDR,149.112.112.112/32,♻️ 春川
+- DOMAIN-SUFFIX,cloudflare.com,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,gjrapp.com,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,sharedchat.cc,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,freemodel.dev,🎯 全球直连,no-resolve
+- DOMAIN,oa.anyserves56.com,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,anyserves56.com,🎯 全球直连,no-resolve
+- DOMAIN,ntp.ubuntu.com,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,pool.ntp.org,🎯 全球直连,no-resolve
+- IP-CIDR,192.168.168.0/24,🎯 全球直连,no-resolve
+- IP-CIDR,10.0.0.0/24,🎯 全球直连,no-resolve
+- IP-CIDR,10.40.40.0/24,♻️ 洛杉矶,no-resolve
+- IP-CIDR,10.20.20.0/24,♻️ 春川,no-resolve
+- IP-CIDR,10.30.30.0/24,♻️ 首尔,no-resolve
+- IP-CIDR,192.168.100.0/24,♻️ 阿姆斯特丹,no-resolve
+- GEOSITE,tailscale,🎯 全球直连,no-resolve
+- IP-CIDR,100.64.0.0/10,🎯 全球直连,no-resolve
+- RULE-SET,tailscalecidr,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,resilio.com,🎯 全球直连,no-resolve
+- IP-CIDR,23.111.157.86/32,🎯 全球直连,no-resolve
+- IP-CIDR,66.165.233.194/32,🎯 全球直连,no-resolve
+- IP-CIDR,66.206.5.74/32,🎯 全球直连,no-resolve
+- IP-CIDR,66.165.255.194/32,🎯 全球直连,no-resolve
+- DOMAIN-SUFFIX,ip.sb,🚀 节点选择,no-resolve
+- DOMAIN,services.googleapis.cn,🛒 Google_Play
+- DOMAIN,services.googleapis.com,🛒 Google_Play
+- GEOSITE,google-cn,🛒 Google_Play
+- GEOSITE,google-play,🛒 Google_Play
+- GEOSITE,googlefcm,🛒 Google_Play
+- GEOSITE,github,🐙 GitHub
+- GEOSITE,docker,🐳 Docker
+- AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,openai)),REJECT
+- DOMAIN-SUFFIX,chatgpt.com,👽 ChatGPT
+- DOMAIN-SUFFIX,openai.com,👽 ChatGPT
+- DOMAIN-SUFFIX,oaistatic.com,👽 ChatGPT
+- DOMAIN-SUFFIX,oaiusercontent.com,👽 ChatGPT
+- GEOSITE,openai,👽 ChatGPT
+- AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,google-gemini)),REJECT
+- GEOSITE,google-gemini,👽 Google_AI
+- AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,anthropic)),REJECT
+- GEOSITE,anthropic,👽 Claude_AI
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,nvda.ws)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,nvidia.com)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,hcaptcha.com)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,nvcr.io)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,cloudfront.net)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,akamaized.net)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,443),(DOMAIN-SUFFIX,cdn.cookielaw.org)),REJECT
+- DOMAIN-SUFFIX,nvda.ws,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,nvidia.com,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,hcaptcha.com,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,nvcr.io,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,cloudfront.net,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,akamaized.net,👽 NVIDIA_AI
+- DOMAIN-SUFFIX,cdn.cookielaw.org,👽 NVIDIA_AI
+- AND,((NETWORK,UDP),(DST-PORT,443),(GEOSITE,category-ai-!cn)),REJECT
+- GEOSITE,category-ai-!cn,👽 其他_AI
+- GEOSITE,youtube,🚇 油管视频
+- GEOSITE,telegram,📲 电报信息,no-resolve
+- GEOIP,telegram,📲 电报信息,no-resolve
+- GEOSITE,oracle,🚀 节点选择
+- GEOSITE,gfw,🧱 GFW,no-resolve
+- IP-CIDR,5.5.5.5/32,☠ 全球拦截,no-resolve
+- GEOSITE,category-ads-all,☠ 全球拦截,no-resolve
+- GEOSITE,private,🎯 全球直连,no-resolve
+- GEOIP,private,🎯 全球直连,no-resolve
+- GEOIP,CN,🎯 全球直连,no-resolve
+- GEOSITE,CN,🎯 全球直连
+- GEOSITE,geolocation-!cn,🚀 节点选择,no-resolve
+- MATCH,🐟 漏网之鱼
