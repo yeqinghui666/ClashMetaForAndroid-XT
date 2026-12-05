@@ -1,0 +1,152 @@
+name: Sync Upstream
+
+# 每天检查一次上游 CMFA：有新提交就 rebase xt、打 tag、触发构建发版。
+# 冲突则中止 rebase 并开 issue，绝不强行推送。
+#
+# 前提（很重要）：本文件必须存在于仓库的**默认分支**上，否则
+#   1) schedule 事件不会运行它；
+#   2) `gh workflow run build-xt.yaml` 会 404（workflow_dispatch 只认默认分支上的文件）。
+# 当前默认分支应设为 `xt` —— main 是上游的只读镜像，加文件会破坏 `merge --ff-only`。
+
+on:
+  schedule:
+    # UTC 02:00 = 北京时间 10:00，每天一次
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制走完整流程（上游没有新提交时也打一个新 tag，用于验证）'
+        type: boolean
+        default: false
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+jobs:
+  Sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # 不拉 submodule：rebase 时工作树里保持空目录，避免指针变化干扰
+          submodules: false
+
+      - name: Setup git
+        run: |
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git remote add upstream https://github.com/MetaCubeX/ClashMetaForAndroid.git
+
+      - name: Fetch upstream
+        run: git fetch upstream --tags --prune
+
+      - name: Check upstream
+        id: check
+        run: |
+          UP=$(git rev-parse upstream/main)
+          LOCAL=$(git rev-parse origin/main)
+          echo "upstream/main = $UP"
+          echo "origin/main   = $LOCAL"
+          if [ "$UP" = "$LOCAL" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "need=false" >> "$GITHUB_OUTPUT"
+            echo "上游没有新提交，跳过"
+          else
+            echo "need=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fast-forward main
+        if: steps.check.outputs.need == 'true'
+        run: |
+          git checkout -B main origin/main
+          git merge --ff-only upstream/main
+          git push origin main
+
+      - name: Rebase xt onto main
+        if: steps.check.outputs.need == 'true'
+        run: |
+          git checkout -B xt origin/xt
+          if ! git rebase main; then
+            git rebase --abort
+            echo "::error::rebase 冲突，已中止，未推送任何内容"
+            exit 1
+          fi
+
+      - name: Push xt
+        if: steps.check.outputs.need == 'true'
+        run: git push --force-with-lease origin xt
+
+      - name: Next version tag
+        id: ver
+        if: steps.check.outputs.need == 'true'
+        run: |
+          # 上游版本取最新的形如 vX.Y.Z 的 tag，排除 Prerelease-Alpha 这类移动 tag
+          UPVER=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+          UPVER=${UPVER#v}
+          if [ -z "$UPVER" ]; then
+            echo "::error::找不到上游版本 tag"
+            exit 1
+          fi
+
+          # 同一上游版本可能跟多次，迭代号顺延
+          LAST=$(git tag -l "v${UPVER}-xt.*" | sed 's/.*-xt\.//' | sort -n | tail -1)
+          NEXT=$(( ${LAST:-0} + 1 ))
+          TAG="v${UPVER}-xt.${NEXT}"
+
+          echo "上游版本 $UPVER → 本次 $TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Push tag
+        if: steps.check.outputs.need == 'true'
+        run: |
+          git tag "${{ steps.ver.outputs.tag }}"
+          git push origin "${{ steps.ver.outputs.tag }}"
+
+      - name: Trigger build
+        if: steps.check.outputs.need == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 用 GITHUB_TOKEN 推的 tag 不会触发 push 事件的工作流（GitHub 防递归），
+          # 所以必须显式 dispatch。tag 上面已经推好，build-xt 只负责挂 release。
+          gh workflow run build-xt.yaml --ref xt -f release-tag="${{ steps.ver.outputs.tag }}"
+
+      - name: Open issue on failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TITLE="上游同步失败 $(date -u +%F)"
+          if gh issue list --state open --search "$TITLE in:title" --json title --jq '.[].title' | grep -qF "$TITLE"; then
+            echo "已有未关闭的同类 issue，跳过"
+            exit 0
+          fi
+          gh issue create --title "$TITLE" --body "$(cat <<'EOF'
+定时同步上游 CMFA 失败，**没有推送任何内容**，线上版本不受影响。
+
+常见原因与处理：
+
+1. **rebase 冲突**（最常见）
+   ```bash
+   bash scripts/sync-upstream.sh     # 本地跑，看冲突文件
+   # 解决后：git add <file> && git rebase --continue
+   git push --force-with-lease origin xt
+   ```
+   冲突基本都落在 `MainActivity.kt` / `MainDesign.kt` / `design_about.xml` 这几处插入点上，
+   改动面很小，通常手工合一下就好。
+
+2. **上游 tag 解析失败**：确认 `git tag -l 'v*' --sort=-v:refname` 能取到形如 `v2.11.38` 的 tag。
+
+3. **workflow_dispatch 404**：检查仓库默认分支是否仍是 `xt`
+   （默认分支必须包含 `build-xt.yaml`，否则 dispatch 找不到 workflow）。
+
+处理完手动关掉本 issue。
+EOF
+)"
