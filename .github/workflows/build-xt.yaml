@@ -68,8 +68,20 @@ jobs:
           BASE="${TAG%%-*}"                     # 2.11.37
           REV="${TAG##*.}"                      # 1
           IFS='.' read -ra P <<< "$BASE"
-          CODE=$(( 10#${P[0]} * 100000 + 10#${P[1]} * 1000 + 10#${P[2]} ))
-          CODE=$(( CODE * 10 + 10#$REV ))
+
+          # versionCode 必须随版本单调递增，否则 Android 拒绝安装（等于自动升级断掉）。
+          # 旧的 `base*10+rev` 在上游升版时会倒退：
+          #   2.11.37-xt.14 → 211037*10+14 = 2110384
+          #   2.11.38-xt.1  → 211038*10+1  = 2110381  ← 更小，装不上
+          # 改成按位拼接：major(1位) minor(2位) patch(3位) rev(3位)
+          #   2.11.37-xt.14 → 211037014，2.11.38-xt.1 → 211038001，单调递增且 < 2.1e9
+          CODE=$(( 10#${P[0]} * 100000000 + 10#${P[1]} * 1000000 + 10#${P[2]} * 1000 + 10#$REV ))
+
+          if [ "$CODE" -ge 2100000000 ]; then
+            echo "::error::versionCode=$CODE 超过 2100000000，检查版本号位数"
+            exit 1
+          fi
+
           echo "name=$TAG"        >> $GITHUB_OUTPUT
           echo "code=$CODE"       >> $GITHUB_OUTPUT
           echo "versionName=$TAG versionCode=$CODE"
@@ -216,8 +228,14 @@ jobs:
           path: out/*.apk
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
+        # 定时同步（sync-upstream）用 workflow_dispatch 触发，此时没有 tag ref，
+        # 必须靠 inputs.release-tag 判断，否则构建成功却不发 release。
+        # 注意不能写成 `inputs.release-tag != ''`：未定义时求值为 null，null != '' 为真。
+        if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
+          # tag 由 sync-upstream 先推送好，这里只负责挂 release，避免 action 自己
+          # 在默认分支上创建 tag（那会指向 main，装出来是错的）
+          tag_name: ${{ inputs.release-tag || github.ref_name }}
           files: out/*.apk
           generate_release_notes: false
