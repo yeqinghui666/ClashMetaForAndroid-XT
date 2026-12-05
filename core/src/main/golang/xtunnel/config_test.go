@@ -63,6 +63,71 @@ xtunnel:
 	}
 }
 
+// CMFA-XT: probe 是网关探测地址列表，值形如 host:port，
+// 必须解析成字符串而不是被当成 map（冒号是 YAML 的敏感字符）。
+func TestUnmarshalProbe(t *testing.T) {
+	raw := []byte(`
+xtunnel:
+  server: wss://xt.example.com:443/ws
+  token: abc123
+  probe:
+  - "192.168.168.9:7890"   # 本网络网关
+  - "10.0.0.6:7890"        # 备用网关
+`)
+
+	var wrapper struct {
+		XTunnel *Config `yaml:"xtunnel"`
+	}
+	if err := yaml.Unmarshal(raw, &wrapper); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if wrapper.XTunnel == nil {
+		t.Fatal("xtunnel 块未被识别")
+	}
+
+	got := wrapper.XTunnel.Probe
+	want := []string{"192.168.168.9:7890", "10.0.0.6:7890"}
+	if len(got) != len(want) {
+		t.Fatalf("probe = %v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("probe[%d] = %q，期望 %q", i, got[i], want[i])
+		}
+	}
+}
+
+// CMFA-XT: Config 含 slice 不能直接用 ==，sameConfig 要能识别出 probe 差异，
+// 否则改了 probe 地址不会触发重启。
+func TestSameConfig(t *testing.T) {
+	a := Config{Server: "wss://a.com/ws", Token: "t", Port: 30000,
+		Probe: []string{"192.168.168.9:7890"}}
+	b := a
+	b.Probe = []string{"192.168.168.9:7890"}
+
+	if !sameConfig(a, b) {
+		t.Error("内容相同应判定相等")
+	}
+
+	c := a
+	c.Probe = []string{"10.0.0.6:7890"}
+	if sameConfig(a, c) {
+		t.Error("probe 不同应判定不等")
+	}
+
+	d := a
+	d.Probe = []string{"192.168.168.9:7890", "10.0.0.6:7890"}
+	if sameConfig(a, d) {
+		t.Error("probe 长度不同应判定不等")
+	}
+
+	e := a
+	e.Port = 30001
+	if sameConfig(a, e) {
+		t.Error("port 不同应判定不等")
+	}
+}
+
 func TestNormalize(t *testing.T) {
 	c := Config{Server: "  wss://a.com/ws  ", Token: " t "}
 	if err := c.Normalize(); err != nil {
