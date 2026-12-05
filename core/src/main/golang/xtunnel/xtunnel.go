@@ -27,15 +27,20 @@ import (
 //	  connections: 1
 //	  port: 30000
 //	  block: 443
+//	  probe: ["192.168.168.9:7890", "10.0.0.6:7890"]
+//
+// CMFA-XT: Probe 是「网关探测」地址列表。任一可达时不启动隧道（省电），
+// 全部不可达时才拉起；运行中也会周期复查，网关恢复即自动挂起。
 type Config struct {
-	Server      string `yaml:"server" json:"server"`
-	Token       string `yaml:"token" json:"token"`
-	IPs         string `yaml:"ip" json:"ip"`
-	Connections int    `yaml:"connections" json:"connections"`
-	Port        int    `yaml:"port" json:"port"`
-	Block       string `yaml:"block" json:"block"`
-	Fallback    bool   `yaml:"fallback" json:"fallback"`
-	Insecure    bool   `yaml:"insecure" json:"insecure"`
+	Server      string   `yaml:"server" json:"server"`
+	Token       string   `yaml:"token" json:"token"`
+	IPs         string   `yaml:"ip" json:"ip"`
+	Connections int      `yaml:"connections" json:"connections"`
+	Port        int      `yaml:"port" json:"port"`
+	Block       string   `yaml:"block" json:"block"`
+	Fallback    bool     `yaml:"fallback" json:"fallback"`
+	Insecure    bool     `yaml:"insecure" json:"insecure"`
+	Probe       []string `yaml:"probe" json:"probe"`
 }
 
 // ProxyName 是注入到 mihomo 配置里的节点名。
@@ -56,6 +61,17 @@ type instance struct {
 var (
 	mu   sync.Mutex
 	inst *instance
+
+	// CMFA-XT: 网关探测状态
+	lastCfg   *Config       // 最近一次生效的配置，供监控按需重启
+	probeStop chan struct{} // 非 nil 表示探测监控在运行
+)
+
+// CMFA-XT: 探测节奏。15 秒一次 TCP 握手，开销可忽略；
+// 超时给 800ms，两个地址最坏 1.6 秒，且只在后台 goroutine 里跑，不阻塞配置加载。
+const (
+	probeInterval = 15 * time.Second
+	probeTimeout  = 800 * time.Millisecond
 )
 
 // Normalize 补默认值并做基本校验。
@@ -87,6 +103,10 @@ func (c *Config) Normalize() error {
 
 // Start 按配置启动隧道并监听本地 socks5。
 // 重复调用且配置未变时直接返回，配置变化则重启。
+//
+// CMFA-XT: 配置了 probe 时，任一网关可达就不启动隧道，只挂一个后台监控；
+// 监控发现网关全部断开才拉起隧道，网关恢复后再次挂起。这样在家庭/办公
+// 网络下隧道完全不跑，省掉每通道每 2 秒一次的 RTT 探测开销。
 func Start(c Config) error {
 	if err := c.Normalize(); err != nil {
 		return err
@@ -95,13 +115,32 @@ func Start(c Config) error {
 	mu.Lock()
 	defer mu.Unlock()
 
-	if inst != nil && inst.cfg == c {
+	if inst != nil && sameConfig(inst.cfg, c) {
 		return nil
 	}
-	if inst != nil {
-		stopLocked()
+	if lastCfg != nil && sameConfig(*lastCfg, c) && probeStop != nil {
+		return nil
 	}
 
+	// 配置变化：先回收旧的隧道与监控
+	stopLocked()
+	stopProbeLocked()
+
+	cfg := c
+	lastCfg = &cfg
+
+	// 有 probe 就交给后台判断，绝不阻塞配置加载路径
+	if len(cfg.Probe) > 0 {
+		startProbeLocked()
+		mlog.Infoln("[XT] 已启用网关探测，隧道按需启动")
+		return nil
+	}
+
+	return startLocked(cfg)
+}
+
+// startLocked 是 Start 的主体，调用方必须已持有 mu。
+func startLocked(c Config) error {
 	// 全局参数（client.go 依赖这些包级变量）
 	token = c.Token
 	ips = c.IPs
@@ -156,6 +195,9 @@ func Stop() {
 	defer mu.Unlock()
 
 	stopLocked()
+	// CMFA-XT: 监控必须一起停，否则停掉服务后它还会把隧道重新拉起来
+	stopProbeLocked()
+	lastCfg = nil
 }
 
 func stopLocked() {
@@ -175,6 +217,127 @@ func stopLocked() {
 	}
 
 	mlog.Infoln("[XT] stopped")
+}
+
+// ==================== CMFA-XT: 网关探测与按需启停 ====================
+
+// stopProbeLocked 停掉探测监控，调用方必须已持有 mu。
+func stopProbeLocked() {
+	if probeStop != nil {
+		close(probeStop)
+		probeStop = nil
+	}
+}
+
+// startProbeLocked 启动探测监控，调用方必须已持有 mu。
+func startProbeLocked() {
+	if probeStop != nil {
+		return
+	}
+
+	stop := make(chan struct{})
+	probeStop = stop
+
+	go probeLoop(stop)
+}
+
+// probeLoop 周期检查网关可达性，据此启停隧道。
+//
+// 判定规则：
+//   - 任一网关可达 + 隧道在跑  → 挂起隧道（省电）
+//   - 全部网关不可达 + 隧道停着 → 拉起隧道（出门场景）
+//
+// 第一次判定立即执行，不等 ticker，避免刚启动时长时间没有出口。
+func probeLoop(stop <-chan struct{}) {
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+
+	for {
+		mu.Lock()
+		cfg := lastCfg
+		if cfg == nil {
+			mu.Unlock()
+			return
+		}
+		reachable := anyReachable(cfg.Probe, probeTimeout)
+		running := inst != nil
+
+		switch {
+		case reachable && running:
+			stopLocked()
+			mlog.Infoln("[XT] 网关可达，隧道已挂起（省电）")
+		case !reachable && !running:
+			if err := startLocked(*cfg); err != nil {
+				mlog.Errorln("[XT] 网关不可达但隧道启动失败: %s", err.Error())
+			} else {
+				mlog.Infoln("[XT] 网关不可达，隧道已启动")
+			}
+		}
+		mu.Unlock()
+
+		select {
+		case <-stop:
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// anyReachable 只要有一个地址 TCP 能连上就返回 true。
+func anyReachable(addrs []string, timeout time.Duration) bool {
+	for _, addr := range addrs {
+		addr = strings.TrimSpace(addr)
+		if addr == "" {
+			continue
+		}
+
+		conn, err := net.DialTimeout("tcp", addr, timeout)
+		if err != nil {
+			continue
+		}
+
+		_ = conn.Close()
+
+		return true
+	}
+
+	return false
+}
+
+// sameConfig 比较两份配置是否等价。
+// Config 含 slice 字段不能直接用 ==，这里只比实际会生效的字段。
+func sameConfig(a, b Config) bool {
+	if a.Server != b.Server || a.Token != b.Token || a.IPs != b.IPs ||
+		a.Connections != b.Connections || a.Port != b.Port || a.Block != b.Block ||
+		a.Fallback != b.Fallback || a.Insecure != b.Insecure ||
+		len(a.Probe) != len(b.Probe) {
+		return false
+	}
+
+	for i := range a.Probe {
+		if a.Probe[i] != b.Probe[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// ConfiguredPort 返回配置里的 socks5 端口。
+// 与 LocalPort 的区别：隧道未启动（网关可达被挂起）时也能拿到端口，
+// 让配置层仍能注入占位节点，避免策略组引用 XT 时报 "proxy XT not found"。
+func ConfiguredPort() int {
+	mu.Lock()
+	defer mu.Unlock()
+
+	if inst != nil {
+		return inst.cfg.Port
+	}
+	if lastCfg != nil {
+		return lastCfg.Port
+	}
+
+	return 0
 }
 
 // IsRunning 供配置层判断是否需要注入节点。
