@@ -113,6 +113,10 @@ jobs:
         if: steps.check.outputs.need == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 必须显式指定：本流程为了 fetch 加了名为 upstream 的 remote，
+          # gh 从 git remote 推断仓库时会挑到 MetaCubeX/ClashMetaForAndroid，
+          # 于是去上游仓库找 build-xt.yaml，报 404 not found on the default branch
+          GH_REPO: ${{ github.repository }}
         run: |
           # 用 GITHUB_TOKEN 推的 tag 不会触发 push 事件的工作流（GitHub 防递归），
           # 所以必须显式 dispatch。tag 上面已经推好，build-xt 只负责挂 release。
@@ -122,6 +126,7 @@ jobs:
         if: failure()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           TITLE="上游同步失败 $(date -u +%F)"
           if gh issue list --state open --search "$TITLE in:title" --json title --jq '.[].title' | grep -qF "$TITLE"; then
