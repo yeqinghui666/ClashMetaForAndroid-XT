@@ -53,7 +53,13 @@ func applyXTunnel(configData []byte) {
 		return
 	}
 
-	log.Infoln("[XT] started, socks5 at %s", xtunnel.LocalAddr())
+	// CMFA-XT: 配了 probe 且网关可达时隧道是挂起的，此时 LocalAddr 为空。
+	// 日志要区分这两种情况，否则排查时会误以为隧道已经跑起来了。
+	if addr := xtunnel.LocalAddr(); addr != "" {
+		log.Infoln("[XT] started, socks5 at %s", addr)
+	} else {
+		log.Infoln("[XT] 网关可达，隧道挂起（按需启动）")
+	}
 }
 
 func UnmarshalAndPatch(profilePath string) (*config.RawConfig, error) {
