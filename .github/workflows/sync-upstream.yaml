@@ -128,25 +128,17 @@ jobs:
             echo "已有未关闭的同类 issue，跳过"
             exit 0
           fi
-          gh issue create --title "$TITLE" --body "$(cat <<'EOF'
-定时同步上游 CMFA 失败，**没有推送任何内容**，线上版本不受影响。
 
-常见原因与处理：
+          # 注意：这里不能用 heredoc。`run: |` 是块标量，内容行必须缩进，
+          # 而 heredoc 正文一旦顶格就会提前终止块标量，整个 workflow 变成无效文件
+          # （表现为 run 里 job 数为 0、页面没有 Run workflow 按钮）。
+          NL=$'\n'
+          BODY="定时同步上游 CMFA 失败，**未推送任何内容**，线上版本不受影响。"
+          BODY="${BODY}${NL}${NL}最常见原因是 rebase 冲突。本地执行："
+          BODY="${BODY}${NL}${NL}bash scripts/sync-upstream.sh"
+          BODY="${BODY}${NL}解决冲突后 git add <file> && git rebase --continue，再 git push --force-with-lease origin xt。"
+          BODY="${BODY}${NL}${NL}其他可能：workflow_dispatch 404（默认分支不是 xt）、上游 tag 解析失败。"
+          BODY="${BODY}${NL}详见 XT-NOTES.md 的「同步上游」章节。"
 
-1. **rebase 冲突**（最常见）
-   ```bash
-   bash scripts/sync-upstream.sh     # 本地跑，看冲突文件
-   # 解决后：git add <file> && git rebase --continue
-   git push --force-with-lease origin xt
-   ```
-   冲突基本都落在 `MainActivity.kt` / `MainDesign.kt` / `design_about.xml` 这几处插入点上，
-   改动面很小，通常手工合一下就好。
+          gh issue create --title "$TITLE" --body "$BODY"
 
-2. **上游 tag 解析失败**：确认 `git tag -l 'v*' --sort=-v:refname` 能取到形如 `v2.11.38` 的 tag。
-
-3. **workflow_dispatch 404**：检查仓库默认分支是否仍是 `xt`
-   （默认分支必须包含 `build-xt.yaml`，否则 dispatch 找不到 workflow）。
-
-处理完手动关掉本 issue。
-EOF
-)"
