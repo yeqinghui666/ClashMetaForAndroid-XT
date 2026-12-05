@@ -126,12 +126,15 @@ func patchProviders(cfg *config.RawConfig, profileDir string) error {
 
 // patchXTunnel 把内嵌隧道的本地 socks5 注入成一个普通节点。
 // 用户只写 xtunnel: 块即可，无需手写 proxies；若已有同名节点则以用户的为准。
+//
+// CMFA-XT: 隧道可能因「网关可达」而被挂起（见 xtunnel 的 probe），此时
+// 仍要注入占位节点 —— 否则策略组里引用的 XT 会找不到，mihomo 直接报
+// "proxy XT not found" 启动失败。占位端口无人监听，fallback 探测自然跳过。
 func patchXTunnel(cfg *config.RawConfig, _ string) error {
-	if !xtunnel.IsRunning() {
-		return nil
-	}
-
 	port := xtunnel.LocalPort()
+	if port == 0 {
+		port = xtunnel.ConfiguredPort()
+	}
 	if port == 0 {
 		return nil
 	}
