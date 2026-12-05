@@ -71,3 +71,7 @@ xt.keystore
 
 # CMFA-XT: 本地构建产物，不入库（否则每次 release 会把旧 APK 一起传上去）
 /out/
+
+# CMFA-XT: 个人配置含 token，只入库脱敏模板
+/configs/*.yaml
+!/configs/*.example.yaml
