@@ -1870,14 +1870,31 @@ func handleSOCKS5UserPassAuth(c net.Conn, cfgp *ProxyConfig) error {
 }
 
 func handleSOCKS5Connect(c net.Conn, target string) {
-	_, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
-	if err != nil {
+	// CMFA-XT: 必须先建流再回「成功」。
+	// 原实现先写 0x00 成功应答再建流，建流失败时直接关连接，上层只能看到
+	// 「连接建立后立刻 EOF」，既无法区分「隧道没通」和「目标站拒绝」，也让
+	// mihomo 的健康检查拿不到明确失败。这里改成失败回 0x04（主机不可达）并打日志。
+	if echPool == nil {
+		_, _ = c.Write([]byte{0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		log.Printf("[客户端] SOCKS5 %s 打开失败: 隧道未启动", target)
 		_ = c.Close()
+
 		return
 	}
+
 	stream, _, decision, err := echPool.openTCPStream(target)
 	if err != nil {
+		_, _ = c.Write([]byte{0x05, 0x04, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+		log.Printf("[客户端] SOCKS5 %s 打开失败: %v", target, err)
 		_ = c.Close()
+
+		return
+	}
+
+	if _, err := c.Write([]byte{0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0}); err != nil {
+		_ = stream.Close()
+		_ = c.Close()
+
 		return
 	}
 	logClientConnEvent(c, "SOCKS5", target, decision, true)
