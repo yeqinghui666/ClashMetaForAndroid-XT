@@ -133,7 +133,10 @@ dns:
 xtunnel:
   server: wss://example.com:443/path
   token: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-  ip: 1.2.3.4,5.6.7.8
+  # 建议留空：交给内置的 bootstrap DNS 解析（直连明文 DNS，不走代理）。
+  # 写死 IP 在换网络后可能落到被 Cloudflare 限制的边缘，
+  # 表现为 403 error code 1034 / websocket: bad handshake。
+  # ip: 1.2.3.4,5.6.7.8
   connections: 3
   port: 30000
   block: '443'
