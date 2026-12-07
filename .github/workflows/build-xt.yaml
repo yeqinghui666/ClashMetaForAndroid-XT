@@ -239,3 +239,18 @@ jobs:
           tag_name: ${{ inputs.release-tag || github.ref_name }}
           files: out/*.apk
           generate_release_notes: false
+          # 不写 body 的话 release 页面是一片空白，用户看不出这版改了什么。
+          # 内容行必须比 body 缩进更深，否则块标量会被截断（踩过一次）。
+          body: |
+            ## CMFA-XT ${{ inputs.release-tag || github.ref_name }}
+
+            在官方 ClashMetaForAndroid 基础上内嵌 X-Tunnel，加了「网关优先」的自动切换：
+
+            - **在家 / 办公**：网关可达，隧道完全不启动，走本机网关，零额外耗电
+            - **离开网关**：探测到两个网关都不通，自动拉起隧道走 Cloudflare 出口
+            - **回来之后**：15 秒内自动挂起隧道，切回网关
+
+            应用内可检查更新，直接覆盖安装即可，配置不丢。
+
+            首次使用看 README。下载选 `arm64-v8a`（绝大多数手机），
+            不确定就下 `universal`（包大但一定能装）。
