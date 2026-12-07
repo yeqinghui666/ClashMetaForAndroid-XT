@@ -133,10 +133,14 @@ dns:
 xtunnel:
   server: wss://example.com:443/path
   token: xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-  # 建议留空：交给内置的 bootstrap DNS 解析（直连明文 DNS，不走代理）。
-  # 写死 IP 在换网络后可能落到被 Cloudflare 限制的边缘，
-  # 表现为 403 error code 1034 / websocket: bad handshake。
-  # ip: 1.2.3.4,5.6.7.8
+  # 两种写法都行：
+  #   1) 留空 —— 由内置 bootstrap DNS 直连解析（不走代理，避免死锁）
+  #   2) 写死 —— 必须是该域名「当前真实接入」的 Cloudflare IP
+  #
+  # 写死过期 IP 会返回 403 + error code 1034（Edge IP Restricted），
+  # 客户端只表现为 websocket: bad handshake，非常难查。
+  # 出现这种情况用 `ping <你的域名>` 取新 IP 替换即可。
+  # ip: 172.67.214.232,104.21.91.92
   connections: 3
   port: 30000
   block: '443'
