@@ -51,14 +51,14 @@
                 android:text="@string/check_update" />
 
             <Button
-                android:id="@+id/refresh_xt_ip"
+                android:id="@+id/edit_xt_ip"
                 style="@style/Widget.MaterialComponents.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="36dp"
                 android:minHeight="0dp"
                 android:paddingTop="0dp"
                 android:paddingBottom="0dp"
-                android:text="@string/refresh_xt_ip" />
+                android:text="@string/edit_xt_ip" />
             <!-- CMFA-XT end -->
         </LinearLayout>
     </LinearLayout>
