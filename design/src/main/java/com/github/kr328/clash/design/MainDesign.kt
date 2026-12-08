@@ -25,7 +25,7 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
         OpenAbout,
         // CMFA-XT begin
         CheckUpdate,
-        RefreshXtIp,
+        EditXtIp,
         // CMFA-XT end
     }
 
@@ -85,9 +85,9 @@ class MainDesign(context: Context) : Design<MainDesign.Request>(context) {
                 dialog.dismiss()
                 requests.trySend(Request.CheckUpdate)
             }
-            binding.refreshXtIp.setOnClickListener {
+            binding.editXtIp.setOnClickListener {
                 dialog.dismiss()
-                requests.trySend(Request.RefreshXtIp)
+                requests.trySend(Request.EditXtIp)
             }
             // CMFA-XT end
         }

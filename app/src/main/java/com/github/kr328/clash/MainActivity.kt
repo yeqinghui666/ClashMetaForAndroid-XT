@@ -86,8 +86,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         // CMFA-XT begin
                         MainDesign.Request.CheckUpdate ->
                             XtUpdater.checkManually(this@MainActivity, this@MainActivity)
-                        MainDesign.Request.RefreshXtIp ->
-                            XtIpRefresher.refresh(this@MainActivity, this@MainActivity, clashRunning)
+                        MainDesign.Request.EditXtIp ->
+                            XtIpRefresher.edit(this@MainActivity, this@MainActivity, clashRunning)
                         // CMFA-XT end
                     }
                 }
