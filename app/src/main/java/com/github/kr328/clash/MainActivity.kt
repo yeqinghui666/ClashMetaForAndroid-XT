@@ -22,6 +22,7 @@ import com.github.kr328.clash.util.stopClashService
 import com.github.kr328.clash.util.withClash
 import com.github.kr328.clash.util.withProfile
 import com.github.kr328.clash.xt.XtUpdater // CMFA-XT
+import com.github.kr328.clash.xt.XtIpRefresher // CMFA-XT
 import com.github.kr328.clash.core.bridge.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -85,6 +86,8 @@ class MainActivity : BaseActivity<MainDesign>() {
                         // CMFA-XT begin
                         MainDesign.Request.CheckUpdate ->
                             XtUpdater.checkManually(this@MainActivity, this@MainActivity)
+                        MainDesign.Request.RefreshXtIp ->
+                            XtIpRefresher.refresh(this@MainActivity, this@MainActivity, clashRunning)
                         // CMFA-XT end
                     }
                 }
