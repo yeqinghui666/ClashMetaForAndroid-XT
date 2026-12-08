@@ -300,5 +300,6 @@
     <string name="update_permission_message">请在设置中允许本应用「安装未知应用」，然后重试。</string>
     <string name="update_go_settings">前往设置</string>
     <string name="update_install_failed">无法启动安装程序</string>
+    <string name="refresh_xt_ip">刷新隧道 IP</string>
     <!-- CMFA-XT end -->
 </resources>
