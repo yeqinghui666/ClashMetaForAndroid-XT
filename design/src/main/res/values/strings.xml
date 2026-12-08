@@ -391,5 +391,6 @@
     <string name="update_permission_message">This app needs permission to install unknown apps. Please allow it in the settings, then try again.</string>
     <string name="update_go_settings">Go to settings</string>
     <string name="update_install_failed">Failed to launch the installer.</string>
+    <string name="refresh_xt_ip">Refresh tunnel IP</string>
     <!-- CMFA-XT end -->
 </resources>
