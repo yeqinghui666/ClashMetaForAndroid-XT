@@ -106,6 +106,20 @@ object XtIpRefresher {
         }
 
         val change = (outcome as Outcome.Done).change
+
+        // IP 没变就别折腾：重启一次要断网一两秒，没必要
+        if (change.unchanged) {
+            Log.i(TAG, "[XT] 隧道 IP 已是最新：${change.newIp}")
+            dialog(
+                activity, "隧道 IP 已是最新",
+                "域名   ${change.host}\n" +
+                    "IP     ${change.newIp}\n\n" +
+                    "解析结果和配置里写的一致，不用改。\n" +
+                    "如果还是连不上，问题不在 IP 上 —— 看日志页里 websocket 或通道相关的行。"
+            )
+            return
+        }
+
         Log.i(TAG, "[XT] 隧道 IP 已更新 ${change.oldIp} -> ${change.newIp}")
 
         var restarted = false
@@ -156,6 +170,7 @@ object XtIpRefresher {
         val oldIp: String,
         val newIp: String,
         val probed: Boolean,
+        val unchanged: Boolean,
     )
 
     private fun rewrite(context: Context, file: File): Outcome {
@@ -179,6 +194,14 @@ object XtIpRefresher {
         val newIp = chosen.joinToString(",")
 
         val oldIp = currentIp(lines, range)
+        // 顺序不同但集合相同也算没变（DNS 每次返回的先后不一定一样）
+        val unchanged = oldIp.isNotBlank() &&
+            oldIp.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet() ==
+            newIp.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+
+        if (unchanged) {
+            return Outcome.Done(Change(host, oldIp, newIp, reachable.isNotEmpty(), true))
+        }
 
         val updated = replaceIp(lines, range, newIp)
             ?: return Outcome.Failed("改写 xtunnel.ip 失败。")
@@ -191,7 +214,7 @@ object XtIpRefresher {
             tmp.delete()
         }
 
-        return Outcome.Done(Change(host, oldIp, newIp, reachable.isNotEmpty()))
+        return Outcome.Done(Change(host, oldIp, newIp, reachable.isNotEmpty(), false))
     }
 
     /** 取出 xtunnel 段里当前写死的 ip，用于回显。 */
