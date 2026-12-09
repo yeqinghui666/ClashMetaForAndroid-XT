@@ -13,6 +13,7 @@ object Bridge {
     external fun nativeReset()
     external fun nativeForceGc()
     external fun nativeSuspend(suspend: Boolean)
+    external fun nativeSetNetState(available: Boolean, idle: Boolean)
     external fun nativeQueryTunnelState(): String
     external fun nativeQueryTrafficNow(): Long
     external fun nativeQueryTrafficTotal(): Long

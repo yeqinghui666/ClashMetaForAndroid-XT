@@ -43,6 +43,22 @@ var cfg = GlobalConfig{
 	ReadBuf:            64 * 1024,
 }
 
+// CMFA-XT: 通道重连退避。原来固定 3 秒，IP 失效或无网络时 6 条通道会持续
+// 高速重试（每秒约 2 次），既刷日志也耗电。改为指数退避，封顶 60 秒。
+const (
+	dialBackoffInitial = 3 * time.Second
+	dialBackoffMax     = 60 * time.Second
+)
+
+func nextBackoff(d time.Duration) time.Duration {
+	d *= 2
+	if d > dialBackoffMax {
+		d = dialBackoffMax
+	}
+
+	return d
+}
+
 var bufPool = sync.Pool{New: func() any { b := make([]byte, 64*1024); return &b }}
 
 // dialOut 是所有出站连接的统一入口，必须走 mihomo 的 dialer。
@@ -1268,10 +1284,31 @@ func (p *ECHPool) dialAndServe(idx int, ip string) {
 	if strings.TrimSpace(ipLabel) == "" {
 		ipLabel = "自动解析"
 	}
+
+	// CMFA-XT: 失败退避。无网络/Doze 时按探测节奏等待（错开各通道，避免同时唤醒），
+	// 有网络但拨号失败时按 3→6→12→…→60 秒退避。连接成功后立刻复位。
+	backoff := dialBackoffInitial
+	idleWait := probeInterval + time.Duration(idx%6)*time.Second
+	waitRetry := func() bool {
+		if !canDial() {
+			return p.sleepOrStop(idleWait)
+		}
+
+		return p.sleepOrStop(backoff)
+	}
+
 	for {
 		if p.stopped() {
 			log.Printf("[客户端] 通道 %d 已停止", chID)
 			return
+		}
+
+		// 闸门：飞行模式、无网络、Doze 下不发起任何拨号
+		if !canDial() {
+			if !p.sleepOrStop(idleWait) {
+				return
+			}
+			continue
 		}
 
 		wsConn, err := dialWebSocketWithECH(p.wsServerAddr, 3, ip, p.clientID, chID)
@@ -1280,19 +1317,22 @@ func (p *ECHPool) dialAndServe(idx int, ip string) {
 				return
 			}
 			log.Printf("[客户端] 通道 %d (IP:%s) 连接失败: %v", chID, ipLabel, err)
-			if !p.sleepOrStop(3 * time.Second) {
+			if !waitRetry() {
 				return
 			}
+			backoff = nextBackoff(backoff)
 			continue
 		}
+		backoff = dialBackoffInitial
 		wsNet := newWSNetConn(wsConn)
 		sess, err := smux.Client(wsNet, nil)
 		if err != nil {
 			_ = wsConn.Close()
 			log.Printf("[客户端] 通道 %d (IP:%s) smux 初始化失败: %v", chID, ipLabel, err)
-			if !p.sleepOrStop(cfg.ReconnectDelay) {
+			if !waitRetry() {
 				return
 			}
+			backoff = nextBackoff(backoff)
 			continue
 		}
 		p.wsConnsMu.Lock()
@@ -1329,9 +1369,10 @@ func (p *ECHPool) dialAndServe(idx int, ip string) {
 			log.Printf("[客户端] 通道 %d 断开原因: %v", chID, probeErr)
 		}
 		log.Printf("[客户端] 通道 %d 断开，重连中...", chID)
-		if !p.sleepOrStop(cfg.ReconnectDelay) {
+		if !waitRetry() {
 			return
 		}
+		backoff = nextBackoff(backoff)
 	}
 }
 

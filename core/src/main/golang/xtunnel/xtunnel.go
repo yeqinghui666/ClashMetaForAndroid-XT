@@ -74,6 +74,10 @@ const (
 	probeTimeout  = 800 * time.Millisecond
 )
 
+// CMFA-XT: 连续多少次不可达才拉起隧道。3 次 = 45 秒，用来过滤 WiFi 切换、
+// 电梯、地铁等瞬时抖动，避免一次失联就重建整条隧道。
+const probeFailThreshold = 3
+
 // Normalize 补默认值并做基本校验。
 func (c *Config) Normalize() error {
 	c.Server = strings.TrimSpace(c.Server)
@@ -243,14 +247,20 @@ func startProbeLocked() {
 
 // probeLoop 周期检查网关可达性，据此启停隧道。
 //
-// 判定规则：
-//   - 任一网关可达 + 隧道在跑  → 挂起隧道（省电）
-//   - 全部网关不可达 + 隧道停着 → 拉起隧道（出门场景）
+// 判定规则（按顺序）：
+//  1. canDial() 为假（飞行模式 / 无网络 / Doze）→ 挂起隧道，不探测、不拨号
+//  2. 任一网关可达 + 隧道在跑            → 挂起隧道（省电）
+//  3. 全部网关连续 probeFailThreshold 次不可达 + 隧道停着 → 拉起隧道（出门场景）
 //
 // 第一次判定立即执行，不等 ticker，避免刚启动时长时间没有出口。
+//
+// CMFA-XT: 网络 I/O 一律在锁外执行，避免 1.6 秒的探测阻塞 Start/Stop。
 func probeLoop(stop <-chan struct{}) {
 	ticker := time.NewTicker(probeInterval)
 	defer ticker.Stop()
+
+	failStreak := 0
+	paused := false
 
 	for {
 		mu.Lock()
@@ -259,18 +269,56 @@ func probeLoop(stop <-chan struct{}) {
 			mu.Unlock()
 			return
 		}
-		reachable := anyReachable(cfg.Probe, probeTimeout)
+		probe := append([]string(nil), cfg.Probe...)
+		mu.Unlock()
+
+		// 闸门：无网络或 Doze 时整条链路都不该动
+		if !canDial() {
+			mu.Lock()
+			if inst != nil {
+				stopLocked()
+			}
+			mu.Unlock()
+
+			if !paused {
+				mlog.Infoln("[XT] %s，暂停探测与拨号", idleReason())
+				paused = true
+			}
+			failStreak = 0
+
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+			}
+			continue
+		}
+
+		if paused {
+			mlog.Infoln("[XT] 网络恢复，重新评估网关")
+			paused = false
+		}
+
+		reachable := anyReachable(probe, probeTimeout)
+
+		mu.Lock()
 		running := inst != nil
 
 		switch {
-		case reachable && running:
-			stopLocked()
-			mlog.Infoln("[XT] 网关可达，隧道已挂起（省电）")
-		case !reachable && !running:
-			if err := startLocked(*cfg); err != nil {
-				mlog.Errorln("[XT] 网关不可达但隧道启动失败: %s", err.Error())
-			} else {
-				mlog.Infoln("[XT] 网关不可达，隧道已启动")
+		case reachable:
+			failStreak = 0
+			if running {
+				stopLocked()
+				mlog.Infoln("[XT] 网关可达，隧道已挂起（省电）")
+			}
+		case !running:
+			failStreak++
+			if failStreak >= probeFailThreshold {
+				if err := startLocked(*cfg); err != nil {
+					mlog.Errorln("[XT] 网关不可达但隧道启动失败: %s", err.Error())
+				} else {
+					mlog.Infoln("[XT] 网关连续 %d 次不可达，隧道已启动", failStreak)
+				}
 			}
 		}
 		mu.Unlock()
