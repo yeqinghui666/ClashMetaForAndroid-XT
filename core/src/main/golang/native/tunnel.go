@@ -8,6 +8,7 @@ import (
 
 	"cfa/native/app"
 	"cfa/native/tunnel"
+	"cfa/xtunnel"
 )
 
 //export queryTunnelState
@@ -108,4 +109,12 @@ func updateProvider(completable unsafe.Pointer, pType C.c_string, name C.c_strin
 //export suspend
 func suspend(suspended C.int) {
 	tunnel.Suspend(suspended != 0)
+}
+
+// setNetState 接收 Android 侧的网络状态，供 xtunnel 的探测闸门使用。
+// 飞行模式/无网络/Doze 时 probeLoop 与通道重连都会暂停，避免空转。
+//
+//export setNetState
+func setNetState(available, idle C.int) {
+	xtunnel.SetNetState(available != 0, idle != 0)
 }
