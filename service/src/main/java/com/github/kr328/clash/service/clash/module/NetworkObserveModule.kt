@@ -1,9 +1,15 @@
 package com.github.kr328.clash.service.clash.module
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.net.*
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.getSystemService
+import com.github.kr328.clash.common.compat.registerReceiverCompat
 import com.github.kr328.clash.common.log.Log
 import com.github.kr328.clash.core.Clash
 import com.github.kr328.clash.service.util.asSocketAddressText
@@ -16,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 class NetworkObserveModule(service: Service) : Module<Network>(service) {
     private val connectivity = service.getSystemService<ConnectivityManager>()!!
+    private val power: PowerManager? = service.getSystemService()
     private val networks: Channel<Network> = Channel(Channel.UNLIMITED)
     private val request = NetworkRequest.Builder().apply {
         addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
@@ -35,6 +42,31 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
 
     private val networkInfos = ConcurrentHashMap<Network, NetworkInfo>()
 
+    // CMFA-XT: 把「有没有网」「是不是 Doze」推给 native 层。
+    // xtunnel 的 probeLoop 和通道重连会据此短路，避免飞行模式/Doze 下空转。
+    private fun isDeviceIdle(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return false
+        }
+
+        return power?.isDeviceIdleMode == true
+    }
+
+    private fun pushNetState() {
+        // callback 尚未回调时 networkInfos 为空，先乐观放行，由 onAvailable 纠正
+        val available = networkInfos.isEmpty() || networkInfos.values.any { it.isAvailable() }
+
+        Clash.setNetState(available, isDeviceIdle())
+    }
+
+    private val idleReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            Log.i("NetworkObserve device idle changed: ${isDeviceIdle()}")
+
+            pushNetState()
+        }
+    }
+
     @Volatile
     private var curDnsList = emptyList<String>()
 
@@ -42,12 +74,14 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
         override fun onAvailable(network: Network) {
             Log.i("NetworkObserve onAvailable network=$network")
             networkInfos[network] = NetworkInfo()
+            pushNetState()
         }
 
         override fun onLosing(network: Network, maxMsToLive: Int) {
             Log.i("NetworkObserve onLosing network=$network")
             networkInfos[network]?.losingMs = System.currentTimeMillis() + maxMsToLive
             notifyDnsChange()
+            pushNetState()
 
             networks.trySend(network)
         }
@@ -56,6 +90,7 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
             Log.i("NetworkObserve onLost network=$network")
             networkInfos.remove(network)
             notifyDnsChange()
+            pushNetState()
 
             networks.trySend(network)
         }
@@ -127,8 +162,35 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
         }
     }
 
+    private fun registerIdle(): Boolean {
+        Log.i("NetworkObserve start register idle")
+
+        return try {
+            service.registerReceiverCompat(
+                idleReceiver,
+                IntentFilter(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            )
+
+            true
+        } catch (e: Exception) {
+            Log.w("NetworkObserve register idle failed", e)
+
+            false
+        }
+    }
+
+    private fun unregisterIdle() {
+        try {
+            service.unregisterReceiver(idleReceiver)
+        } catch (e: Exception) {
+            Log.w("NetworkObserve unregister idle failed", e)
+        }
+    }
+
     override suspend fun run() {
         register()
+        registerIdle()
+        pushNetState()
 
         try {
             while (true) {
@@ -146,6 +208,10 @@ class NetworkObserveModule(service: Service) : Module<Network>(service) {
         } finally {
             withContext(NonCancellable) {
                 unregister()
+                unregisterIdle()
+
+                // 服务停止时复位，避免把「无网络 / Doze」留在 native 层
+                Clash.setNetState(true, false)
 
                 Log.i("NetworkObserve dns = []")
                 Clash.notifyDnsChanged(emptyList())
