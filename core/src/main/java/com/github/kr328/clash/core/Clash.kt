@@ -36,6 +36,15 @@ object Clash {
         Bridge.nativeSuspend(suspended)
     }
 
+    /**
+     * 推送网络状态给 native 层，供 xtunnel 的探测闸门使用。
+     * available 为 false（飞行模式/无网络）或 idle 为 true（Doze）时，
+     * xtunnel 会暂停网关探测与通道重连，避免空转。
+     */
+    fun setNetState(available: Boolean, idle: Boolean) {
+        Bridge.nativeSetNetState(available, idle)
+    }
+
     fun queryTunnelState(): TunnelState {
         val json = Bridge.nativeQueryTunnelState()
 
