@@ -46,6 +46,14 @@ Java_com_github_kr328_clash_core_bridge_Bridge_nativeSuspend(JNIEnv *env, jobjec
     suspend((int) suspended);
 }
 
+JNIEXPORT void JNICALL
+Java_com_github_kr328_clash_core_bridge_Bridge_nativeSetNetState(JNIEnv *env, jobject thiz,
+                                                                 jboolean available, jboolean idle) {
+    TRACE_METHOD();
+
+    setNetState((int) available, (int) idle);
+}
+
 
 JNIEXPORT jstring JNICALL
 Java_com_github_kr328_clash_core_bridge_Bridge_nativeQueryTunnelState(JNIEnv *env, jobject thiz) {
