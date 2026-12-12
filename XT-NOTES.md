@@ -228,8 +228,8 @@ debug 签名，那种包**装得上但无法覆盖**已装的 release 版。
 
 ## 同步上游
 
-**默认是自动的**：`.github/workflows/sync-upstream.yaml` 每天 UTC 02:00（北京 10:00）
-检查一次上游，流程是
+**默认是自动的**：`.github/workflows/sync-upstream.yaml` 每小时第 23 分钟（UTC）检查一次
+上游，流程是
 
 ```
 fetch upstream → 上游有变化？
@@ -243,6 +243,26 @@ fetch upstream → 上游有变化？
 上游无变化则直接跳过，不产生任何提交。
 
 冲突时 rebase 立即中止、**不推送任何内容**，并开一个 issue 通知。线上版本不受影响。
+
+### 让同步「永远不需要人工干预」的两条前提
+
+1. **`build.gradle.kts` 的 versionName / versionCode 必须和上游一致**，不要写 `-xt.N`。
+   CI 会按 tag 临时改写（`Resolve version` → `Write version`），提交值只影响本地
+   `assemble` 的产物。上游每次发版都会改这两行，一旦我们写死就会 rebase 冲突 ——
+   2026-12-12 的 2.11.38 同步就是被这一处挡住的。
+2. **新功能尽量收敛到 `xt` 包内的新文件**（`xtunnel/*`、`.../clash/xt/*`）。上游对
+   `NetworkObserveModule.kt`、`main.c`、`Bridge.kt`、`Clash.kt`、`tunnel.go` 这些文件
+   偶有改动，插入点越多，冲突概率越高。目前这几处插入都很短（1~10 行），历次 rebase
+   都自动合并成功。
+
+### 检查频率与延迟
+
+上游节奏是半个月到一个月一版，所以检查粒度不用很细；真正的瓶颈是 GitHub 对
+`schedule` 的调度延迟 —— 实测 `0 2 * * *` 会被推迟到 UTC 14:00~17:00 才跑。改成
+每小时 + 偏移分钟（`:23`）后，延迟主要由上游发版时刻决定，正常 1 小时内出包。
+
+上游没变化时，一次运行只做 `fetch` + 两次 `rev-parse`，几十秒结束；公开仓库的
+Actions 分钟数不计费。
 
 需要人工处理时，本地跑脚本：
 
@@ -287,7 +307,8 @@ CI 等价的类型检查，见上面「本地验证」。
 1. 推送 tag：`git tag v2.11.37-xt.1 && git push origin v2.11.37-xt.1`
 2. 或在 Actions 页面手动触发 `Build XT`，填入 tag
 
-版本号规则：`官方 versionCode × 10 + 迭代号`，例如 `2.11.37` → `211037`，`-xt.1` → `2110371`。
+版本号规则：`major(1位) minor(2位) patch(3位) rev(3位)`，例如 `2.11.37-xt.14` →
+`211037014`，`2.11.38-xt.1` → `211038001`。由 CI 从 tag 推导，见下面「versionCode 必须单调递增」。
 
 签名需要四个 secret（缺失时自动退化为 debug 签名，无法覆盖安装）：
 

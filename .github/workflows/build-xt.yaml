@@ -61,6 +61,10 @@ jobs:
 
       - name: Resolve version
         id: ver
+        # 版本号的唯一来源是 tag。仓库里 build.gradle.kts 的 versionName/versionCode
+        # 刻意与上游保持一致、不写 -xt.N —— 上游每次 version bump 都会改那两行，
+        # 写死就会让 sync-upstream 的 rebase 每次都冲突。这里在构建时临时改写，
+        # 所以提交值只影响本地手动 assemble 的产物。
         run: |
           TAG="${{ inputs.release-tag }}"
           if [ -z "$TAG" ]; then TAG="${GITHUB_REF_NAME}"; fi
