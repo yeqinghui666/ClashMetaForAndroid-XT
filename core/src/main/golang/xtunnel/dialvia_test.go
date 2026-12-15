@@ -2,15 +2,7 @@ package xtunnel
 
 import (
 	"bufio"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/tls"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
 	"io"
-	"math/big"
 	"net"
 	"strings"
 	"testing"
@@ -76,44 +68,18 @@ func TestSameConfigVia(t *testing.T) {
 	}
 }
 
-// 起一个本地 TLS 监听，模拟百度中转：读 CONNECT 请求，按 status 回应，
-// 成功后回写 payload，验证 connectViaTLS 返回的连接能原样读到后续数据。
-func startFakeVia(t *testing.T, status, payload string) (addr string, cert tls.Certificate) {
+// 起一个本地 TCP 监听，模拟百度 Squid 中转：读 CONNECT 请求，校验特征头，
+// 按 status 回应，成功后回写 payload。
+func startFakeVia(t *testing.T, status, payload string) (addr string, gotReq chan string) {
 	t.Helper()
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tmpl := &x509.Certificate{
-		SerialNumber: big.NewInt(1),
-		Subject:      pkix.Name{CommonName: "via.test"},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
-		DNSNames:     []string{"via.test"},
-	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyDer, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cert, err = tls.X509KeyPair(
-		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
-		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDer}),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{cert}})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 
+	gotReq = make(chan string, 1)
 	go func() {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -122,75 +88,58 @@ func startFakeVia(t *testing.T, status, payload string) (addr string, cert tls.C
 		defer conn.Close()
 
 		br := bufio.NewReader(conn)
-		reqLine, err := br.ReadString('\n')
-		if err != nil {
-			return
-		}
-		if !strings.HasPrefix(reqLine, "CONNECT ") {
-			_, _ = io.WriteString(conn, "HTTP/1.1 400 Bad Request\r\n\r\n")
-			return
-		}
+		var sb strings.Builder
 		for {
 			line, err := br.ReadString('\n')
 			if err != nil {
 				return
 			}
+			sb.WriteString(line)
 			if line == "\r\n" {
 				break
 			}
 		}
+		gotReq <- sb.String()
 
-		_, _ = io.WriteString(conn, "HTTP/1.1 "+status+"\r\n")
-		_, _ = io.WriteString(conn, "Proxy-Agent: fake\r\n\r\n")
+		if !strings.HasPrefix(sb.String(), "CONNECT ") {
+			_, _ = io.WriteString(conn, "HTTP/1.1 400 Bad Request\r\n\r\n")
+			return
+		}
+
+		_, _ = io.WriteString(conn, "HTTP/1.1 "+status+"\r\n\r\n")
 		if status == "200 Connection established" {
 			_, _ = io.WriteString(conn, payload)
 		}
 	}()
 
-	return ln.Addr().String(), cert
+	return ln.Addr().String(), gotReq
 }
 
-func dialFakeVia(t *testing.T, addr string, cert tls.Certificate, target string) (net.Conn, error) {
-	t.Helper()
+func TestConnectViaHTTP(t *testing.T) {
+	addr, gotReq := startFakeVia(t, "200 Connection established", "hello-after-connect")
 
 	raw, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tlsConn := tls.Client(raw, &tls.Config{
-		ServerName:         "via.test",
-		RootCAs:            certPoolFromCert(t, cert),
-		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: false,
-	})
-	if err := tlsConn.Handshake(); err != nil {
-		_ = raw.Close()
-		t.Fatal(err)
-	}
 
-	return connectViaTLS(tlsConn, target)
-}
-
-func certPoolFromCert(t *testing.T, cert tls.Certificate) *x509.CertPool {
-	t.Helper()
-
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
+	conn, err := connectViaHTTP(raw, "1.2.3.4:443")
 	if err != nil {
-		t.Fatal(err)
-	}
-	pool := x509.NewCertPool()
-	pool.AddCert(leaf)
-
-	return pool
-}
-
-func TestConnectViaTLS(t *testing.T) {
-	addr, cert := startFakeVia(t, "200 Connection established", "hello-after-connect")
-	conn, err := dialFakeVia(t, addr, cert, "1.2.3.4:443")
-	if err != nil {
-		t.Fatalf("connectViaTLS: %v", err)
+		t.Fatalf("connectViaHTTP: %v", err)
 	}
 	defer conn.Close()
+
+	req := <-gotReq
+	for _, want := range []string{
+		"CONNECT 1.2.3.4:443 HTTP/1.1",
+		"Host: sptest.baidu.com",
+		"X-T5-Auth: 482857715",
+		"baiduboxapp/",
+	} {
+		if !strings.Contains(req, want) {
+			t.Errorf("请求缺少 %q:\n%s", want, req)
+		}
+	}
 
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	buf := make([]byte, 32)
@@ -203,9 +152,15 @@ func TestConnectViaTLS(t *testing.T) {
 	}
 }
 
-func TestConnectViaTLSRejected(t *testing.T) {
-	addr, cert := startFakeVia(t, "503 Service Unavailable", "")
-	_, err := dialFakeVia(t, addr, cert, "1.2.3.4:443")
+func TestConnectViaHTTPRejected(t *testing.T) {
+	addr, _ := startFakeVia(t, "503 Service Unavailable", "")
+
+	raw, err := net.DialTimeout("tcp", addr, 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = connectViaHTTP(raw, "1.2.3.4:443")
 	if err == nil {
 		t.Fatal("503 应返回错误")
 	}
