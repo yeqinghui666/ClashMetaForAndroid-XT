@@ -93,6 +93,7 @@ var (
 	connectionNum    int
 	insecure         bool
 	ips              string
+	viaAddr          string // CMFA-XT: 可选 HTTPS CONNECT 中转（如 cloudnproxy.baidu.com:443）
 
 	dnsServer string
 	echDomain string
@@ -1705,17 +1706,37 @@ func dialWebSocketWithECH(addr string, retries int, ip string, clientID string, 
 		// 出站会被 TUN 抓回去再交给本代理，形成自捕获死循环。
 		dialer.NetDial = func(network, address string) (net.Conn, error) {
 			if ip == "" {
+				if viaAddr != "" {
+					if conn, err := dialViaAddr(viaAddr, address); err == nil {
+						return conn, nil
+					} else {
+						warnViaFailure(address, err)
+					}
+				}
+
 				// CMFA-XT: 不能直接交给 mihomo 的默认解析器（会走代理解析 → 死锁），
 				// 见 dnsbootstrap.go。
 				return dialServerAddr(network, address)
 			}
 
 			_, port, _ := net.SplitHostPort(address)
+			target := net.JoinHostPort(ip, port)
 			if host, p, err := net.SplitHostPort(ip); err == nil {
-				return dialOut(network, net.JoinHostPort(host, p))
+				target = net.JoinHostPort(host, p)
 			}
 
-			return dialOut(network, net.JoinHostPort(ip, port))
+			// CMFA-XT: 配了 via 就先经 HTTPS 代理 CONNECT；失败回退直连，
+			// 避免中转的偶发 503 直接变成隧道断线。
+			if viaAddr != "" {
+				conn, err := dialVia(viaAddr, target)
+				if err == nil {
+					return conn, nil
+				}
+
+				warnViaFailure(target, err)
+			}
+
+			return dialOut(network, target)
 		}
 		return dialer
 	}
