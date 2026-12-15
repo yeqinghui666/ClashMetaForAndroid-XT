@@ -37,6 +37,7 @@ xtunnel:
   server: wss://example.com:443/path   # 必填，ws:// 或 wss://
   token: xxxxx                         # 必填，走 websocket subprotocol
   ip: 1.2.3.4,5.6.7.8                  # 可选，固定解析结果（多 IP 会均分通道）
+  via: cloudnproxy.baidu.com:443       # 可选，HTTPS CONNECT 中转（见下节）
   connections: 3                       # 每 IP 通道数，默认 1
   port: 30000                          # 本地 socks5 端口，默认 30000
   block: 443                           # 可选，UDP 黑名单端口，逗号分隔
@@ -97,6 +98,29 @@ xtunnel:
   策略组里引用的 `XT` 就会 "proxy XT not found" 启动失败。现在改用
   `ConfiguredPort()`（未运行时返回配置端口），占位端口无人监听，`fallback` 探测自然跳过。
 - **`Stop()` 必须一起停监控**，否则停掉服务后监控还会把隧道重新拉起来。
+
+### 百度中转：`via`
+
+和服务端 `X-Tunnel-CN-BaiDu` 里的 `baidu` 二进制是同一件事，但**不需要那个二进制**。
+它就是个标准 HTTPS 代理：TLS 到 `cloudnproxy.baidu.com:443`，发一条
+`CONNECT <target> HTTP/1.1`，读到 `200` 之后是透明字节流。无认证、无私有协议，
+唯一要求是把 UA 伪装成百度 App（`okhttp/3.11.0 Dalvik/2.1.0 ...`）。
+
+```yaml
+xtunnel:
+  ip: 104.18.35.10,172.64.150.10,8.35.211.10   # 目标 IP（CF 边缘）
+  via: cloudnproxy.baidu.com:443                # 留空 = 直连（默认）
+```
+
+- 只写域名时自动补 `:443`。
+- `via` 只影响「客户端 → CF 边缘」这一跳，目标 IP 仍是 `ip` 里的那些。
+- **失败自动回退直连**：实测百度中转约 22% 的连接会 503（3.1s 超时），
+  回退后不会把偶发 503 变成隧道断线；回退日志每分钟最多打一条。
+- `via` 主机的解析走 bootstrap DNS（`lookupServerHost`），不走 mihomo 的
+  `respect-rules`，否则会和直连域名一样死锁。
+
+和外部 `baidu` 二进制相比：省掉一个进程、8080 web 管理口（默认密码 123456）、
+双进程守护，以及「只能写死 3 个 target」的限制 —— `ip` 列表刷新后自动生效。
 
 ### 移植时改掉的几处（原版是独立 App，直接搬会出问题）
 

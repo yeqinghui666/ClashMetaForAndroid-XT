@@ -35,6 +35,7 @@ type Config struct {
 	Server      string   `yaml:"server" json:"server"`
 	Token       string   `yaml:"token" json:"token"`
 	IPs         string   `yaml:"ip" json:"ip"`
+	Via         string   `yaml:"via" json:"via"` // CMFA-XT: 可选 HTTPS CONNECT 中转，如 cloudnproxy.baidu.com:443
 	Connections int      `yaml:"connections" json:"connections"`
 	Port        int      `yaml:"port" json:"port"`
 	Block       string   `yaml:"block" json:"block"`
@@ -82,6 +83,7 @@ const probeFailThreshold = 3
 func (c *Config) Normalize() error {
 	c.Server = strings.TrimSpace(c.Server)
 	c.Token = strings.TrimSpace(c.Token)
+	c.Via = strings.TrimSpace(c.Via)
 
 	if c.Server == "" {
 		return fmt.Errorf("xtunnel: server 不能为空")
@@ -100,6 +102,13 @@ func (c *Config) Normalize() error {
 	}
 	if c.Connections <= 0 {
 		c.Connections = defaultConnections
+	}
+
+	// CMFA-XT: via 允许只写域名，缺省端口补 443（百度中转走 TLS）。
+	if c.Via != "" {
+		if _, _, err := net.SplitHostPort(c.Via); err != nil {
+			c.Via = net.JoinHostPort(c.Via, "443")
+		}
 	}
 
 	return nil
@@ -148,6 +157,7 @@ func startLocked(c Config) error {
 	// 全局参数（client.go 依赖这些包级变量）
 	token = c.Token
 	ips = c.IPs
+	viaAddr = c.Via
 	ipStrategy = parseIPStrategy(ips)
 	connectionNum = c.Connections
 	fallback = c.Fallback
@@ -356,6 +366,7 @@ func anyReachable(addrs []string, timeout time.Duration) bool {
 // Config 含 slice 字段不能直接用 ==，这里只比实际会生效的字段。
 func sameConfig(a, b Config) bool {
 	if a.Server != b.Server || a.Token != b.Token || a.IPs != b.IPs ||
+		a.Via != b.Via ||
 		a.Connections != b.Connections || a.Port != b.Port || a.Block != b.Block ||
 		a.Fallback != b.Fallback || a.Insecure != b.Insecure ||
 		len(a.Probe) != len(b.Probe) {
