@@ -2,7 +2,6 @@ package xtunnel
 
 import (
 	"bufio"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"strings"
@@ -14,14 +13,24 @@ import (
 
 // CMFA-XT: 百度中转（可选）。
 //
-// 参考 X-Tunnel-CN-BaiDu：中转就是标准 HTTPS 代理，无认证、无私有协议 ——
-// TLS 连 cloudnproxy.baidu.com:443，发一条 `CONNECT <target> HTTP/1.1`，
-// 读到 200 之后就是透明字节流。所以不需要塞一个 baidu 二进制进来。
+// 参考 X-Tunnel-CN-BaiDu 的 baidu 二进制。它本质上是个 Squid 前置的 HTTP 代理：
+// 明文 HTTP 连 cloudnproxy.baidu.com:443（注意端口是 443 但不走 TLS），
+// 发一条 CONNECT 请求，读到 200 之后是透明字节流。
+//
+// 请求必须带两个特征头，否则 Squid 返回 403 ERR_ACCESS_DENIED：
+//
+//	Host: sptest.baidu.com
+//	X-T5-Auth: 482857715
+//
+// User-Agent 也要伪装成百度 App（baiduboxapp/11.0.5.12）。
+// 请求模板直接取自 baidu 二进制的字面量，见 X-Tunnel-CN-BaiDu。
 //
 // 配置：xtunnel.via: cloudnproxy.baidu.com:443（留空 = 直连，行为不变）
 // 拨号失败自动回退直连：实测百度中转约 22% 的连接会 503。
 const (
-	viaUserAgent   = "okhttp/3.11.0 Dalvik/2.1.0 (Linux; Build/QQ3A.200805.001)"
+	viaUserAgent   = "okhttp/3.11.0 Dalvik/2.1.0 (Linux; Build/RKQ1.200826.002) baiduboxapp/11.0.5.12 (Baidu; P1 11)"
+	viaAuth        = "482857715"
+	viaHostHeader  = "sptest.baidu.com"
 	viaDialTimeout = 5 * time.Second
 )
 
@@ -34,13 +43,13 @@ type viaConn struct {
 
 func (c *viaConn) Read(p []byte) (int, error) { return c.br.Read(p) }
 
-// dialVia 通过 HTTPS 代理建立到 target 的隧道。via / target 均为 host:port。
+// dialVia 通过 HTTP 代理建立到 target 的隧道。via / target 均为 host:port。
 func dialVia(via, target string) (net.Conn, error) {
-	return dialViaTLS(via, target, nil)
+	return dialViaDialer(via, target, dialOut)
 }
 
-// dialViaTLS 的 base 仅供测试注入（跳过自签证书校验）；生产传 nil。
-func dialViaTLS(via, target string, base *tls.Config) (net.Conn, error) {
+// dialViaDialer 允许注入底层拨号器（测试用）；生产固定走 dialOut。
+func dialViaDialer(via, target string, dial func(network, addr string) (net.Conn, error)) (net.Conn, error) {
 	viaHost, viaPort, err := net.SplitHostPort(via)
 	if err != nil {
 		return nil, fmt.Errorf("via 需为 host:port: %q", via)
@@ -59,7 +68,7 @@ func dialViaTLS(via, target string, base *tls.Config) (net.Conn, error) {
 
 	var lastErr error
 	for _, ip := range ips {
-		conn, err := dialViaIP(ip, viaPort, viaHost, target, base)
+		conn, err := dialViaIP(ip, viaPort, target, dial)
 		if err == nil {
 			return conn, nil
 		}
@@ -99,42 +108,32 @@ func dialViaAddr(via, address string) (net.Conn, error) {
 	return nil, lastErr
 }
 
-func dialViaIP(ip, port, serverName, target string, base *tls.Config) (net.Conn, error) {
-	raw, err := dialOut("tcp", net.JoinHostPort(ip, port))
+func dialViaIP(ip, port, target string, dial func(network, addr string) (net.Conn, error)) (net.Conn, error) {
+	raw, err := dial("tcp", net.JoinHostPort(ip, port))
 	if err != nil {
 		return nil, err
 	}
 
-	tlsCfg := &tls.Config{
-		ServerName: serverName,
-		MinVersion: tls.VersionTLS12,
-	}
-	if base != nil {
-		tlsCfg = base.Clone()
-		tlsCfg.ServerName = serverName
-	}
-
-	tlsConn := tls.Client(raw, tlsCfg)
-
-	if err := tlsConn.SetDeadline(time.Now().Add(viaDialTimeout)); err != nil {
-		_ = raw.Close()
-
-		return nil, err
-	}
-	if err := tlsConn.Handshake(); err != nil {
+	// 明文 HTTP（对端是 Squid，不是 TLS）；握手阶段的 deadline 防止卡死。
+	if err := raw.SetDeadline(time.Now().Add(viaDialTimeout)); err != nil {
 		_ = raw.Close()
 
 		return nil, err
 	}
 
-	return connectViaTLS(tlsConn, target)
+	return connectViaHTTP(raw, target)
 }
 
-// connectViaTLS 在已握手的 TLS 连接上发 CONNECT 并读完响应头。
-func connectViaTLS(conn *tls.Conn, target string) (net.Conn, error) {
+// connectViaHTTP 在已建立的连接上发 CONNECT 并读完响应头。
+func connectViaHTTP(conn net.Conn, target string) (net.Conn, error) {
 	if _, err := fmt.Fprintf(conn,
-		"CONNECT %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s\r\nProxy-Connection: keep-alive\r\n\r\n",
-		target, target, viaUserAgent,
+		"CONNECT %s HTTP/1.1\r\n"+
+			"Host: %s\r\n"+
+			"X-T5-Auth: %s\r\n"+
+			"User-Agent: %s\r\n"+
+			"Proxy-Connection: keep-alive\r\n"+
+			"Connection: keep-alive\r\n\r\n",
+		target, viaHostHeader, viaAuth, viaUserAgent,
 	); err != nil {
 		_ = conn.Close()
 

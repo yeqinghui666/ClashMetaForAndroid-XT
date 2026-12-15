@@ -102,9 +102,18 @@ xtunnel:
 ### 百度中转：`via`
 
 和服务端 `X-Tunnel-CN-BaiDu` 里的 `baidu` 二进制是同一件事，但**不需要那个二进制**。
-它就是个标准 HTTPS 代理：TLS 到 `cloudnproxy.baidu.com:443`，发一条
-`CONNECT <target> HTTP/1.1`，读到 `200` 之后是透明字节流。无认证、无私有协议，
-唯一要求是把 UA 伪装成百度 App（`okhttp/3.11.0 Dalvik/2.1.0 ...`）。
+对端是一个 Squid HTTP 代理：**明文 HTTP** 连 `cloudnproxy.baidu.com:443`（端口 443 但不走 TLS），
+发一条 `CONNECT <target> HTTP/1.1`，读到 `200` 之后是透明字节流。
+
+请求必须带两个特征头，否则 Squid 直接 403 `ERR_ACCESS_DENIED`：
+
+```
+Host: sptest.baidu.com
+X-T5-Auth: 482857715
+```
+
+UA 也要伪装成百度 App：`okhttp/3.11.0 Dalvik/2.1.0 (Linux; Build/RKQ1.200826.002) baiduboxapp/11.0.5.12 (Baidu; P1 11)`。
+这三个值取自 baidu 二进制的字面量，见 `dialvia.go`。
 
 ```yaml
 xtunnel:
