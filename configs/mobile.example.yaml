@@ -141,6 +141,9 @@ xtunnel:
   # 客户端只表现为 websocket: bad handshake，非常难查。
   # 出现这种情况用 `ping <你的域名>` 取新 IP 替换即可。
   # ip: 172.67.214.232,104.21.91.92
+  # 可选：HTTPS CONNECT 中转（百度网盘中转，等价 X-Tunnel-CN-BaiDu 的 baidu）。
+  # 留空 = 直连；拨号失败会自动回退直连。只写域名会自动补 :443。
+  # via: cloudnproxy.baidu.com:443
   connections: 3
   port: 30000
   block: '443'
