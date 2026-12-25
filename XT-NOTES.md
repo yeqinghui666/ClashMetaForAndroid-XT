@@ -269,7 +269,7 @@ fetch upstream → 上游有新提交 / xt 没基于最新 main / 当前上游�
   → 本地 main 快进到 upstream/main（先不推送）
   → xt rebase 到 main（失败则中止，什么都不推）
   → 推 main、强推 xt
-  → 按「上游版本 + 迭代号」打 tag（如 v2.11.39-xt.28）
+  → 按「上游版本 + 迭代号」打 tag（如 v2.11.39-xt.1）
   → 推 tag
   → gh workflow run build-xt.yaml --ref <tag> -f release-tag=<tag>
 ```
