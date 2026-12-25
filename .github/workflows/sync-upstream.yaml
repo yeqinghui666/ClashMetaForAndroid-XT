@@ -186,7 +186,13 @@ jobs:
             TAG="v${UPVER}-xt.${NEXT}"
           fi
 
-          echo "action=$ACTION tag=$TAG" >> "$GITHUB_OUTPUT"
+          # 注意：GITHUB_OUTPUT 必须一个键一行。写成 `action=x tag=y` 会被解析成
+          # action="x tag=y"，导致 Push tag 的 == 'new' 不成立被跳过，
+          # Trigger build 却因 != 'none' 成立而拿到非法 ref 失败。
+          {
+            echo "action=$ACTION"
+            echo "tag=$TAG"
+          } >> "$GITHUB_OUTPUT"
           echo "发布决策: action=$ACTION tag=${TAG:-无}"
 
       - name: Push tag
