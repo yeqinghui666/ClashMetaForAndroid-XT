@@ -265,17 +265,40 @@ debug 签名，那种包**装得上但无法覆盖**已装的 release 版。
 上游，流程是
 
 ```
-fetch upstream → 上游有变化？
-  → main 快进到 upstream/main 并推送
-  → xt rebase 到 main
-  → 按「上游版本 + 迭代号」打 tag（如 v2.11.38-xt.1）
+fetch upstream → 上游有新提交 / xt 没基于最新 main / 当前上游版本还没发 release？
+  → 本地 main 快进到 upstream/main（先不推送）
+  → xt rebase 到 main（失败则中止，什么都不推）
+  → 推 main、强推 xt
+  → 按「上游版本 + 迭代号」打 tag（如 v2.11.39-xt.28）
   → 推 tag
-  → gh workflow run build-xt.yaml -f release-tag=<tag>   # 触发构建并发 release
+  → gh workflow run build-xt.yaml --ref <tag> -f release-tag=<tag>
 ```
 
-上游无变化则直接跳过，不产生任何提交。
+上游无变化且当前版本已有 release 时直接跳过，不产生任何提交。
 
-冲突时 rebase 立即中止、**不推送任何内容**，并开一个 issue 通知。线上版本不受影响。
+冲突时 rebase 立即中止、**不推送任何内容**（main 也不推），冲突文件写进该次 Actions
+运行的 Summary 页；下一小时自动重试，无需人工触发。
+
+### 判定与自愈（2026-12-25 修正）
+
+旧版只看 `upstream/main != origin/main`，而且**先推 main 再 rebase**。2026-12-24 上游发
+2.11.39 时正好撞上这个缺陷：main 快进成功，xt rebase 因 `go.mod` 冲突失败；之后每小时
+检查都因为 main 已等于上游而跳过，xt 永远停在 2.11.38-xt.27。修复后：
+
+- **need 判定**：`main 落后上游` / `xt 未基于最新 main` / `当前上游版本还没对应
+  release`（最新 `v<UPVER>-xt.N` 不在 xt 顶端或没有 GitHub Release）三者任一成立就
+  跑；`force=true` 仍然强制跑。
+- **推送顺序**：main 只在 rebase 成功后推。失败时远端 main 不动，下一轮条件仍成立，
+  自动重试。
+- **构建失败自愈**：tag 已在 xt 顶端但没有 release（构建或 dispatch 失败）时，下一轮
+  复用该 tag 重新 dispatch，不重复打新 tag。
+- **失败通知**：仓库关闭了 Issues，原来的 `gh issue create` 步骤必然失败；改为写入
+  run 的 Summary（`$GITHUB_STEP_SUMMARY`），job 保持失败以便在 Actions 列表看到。
+
+历史冲突备忘：2.11.39 那次是 `core/src/main/golang/go.mod`（我们的 xtunnel 移植把
+`metacubex/smux` 改成直接依赖、加了 `google/uuid` + `gorilla/websocket`，上游同时升了
+`ssh` 到 0.1.1）。解法：保留上游版本，只把 smux 从 indirect 挪到直接 require，并保留
+uuid/websocket 两行；`build.gradle.kts` 的版本号冲突一律取上游值。
 
 ### 让同步「永远不需要人工干预」的两条前提
 

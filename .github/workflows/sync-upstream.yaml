@@ -1,7 +1,7 @@
 name: Sync Upstream
 
 # 每小时检查一次上游 CMFA：有新提交就 rebase xt、打 tag、触发构建发版。
-# 冲突则中止 rebase 并开 issue，绝不强行推送。
+# 冲突则中止 rebase、保留现场（main 不提前推送），下一小时自动重试。
 #
 # 为什么是每小时：上游节奏是半个月到一个月一版，检查粒度远小于上游节奏即可，
 # 关键是别被 GitHub 的调度延迟拖住 —— 定时任务在整点（:00）最拥挤，实测能晚十几
@@ -30,12 +30,17 @@ concurrency:
 
 permissions:
   contents: write
-  issues: write
   actions: write
 
 jobs:
   Sync:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # 必须显式指定：本流程为了 fetch 加了名为 upstream 的 remote，
+      # gh 从 git remote 推断仓库时会挑到 MetaCubeX/ClashMetaForAndroid，
+      # 于是去上游仓库找 build-xt.yaml / release，报 404 not found
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,43 +60,13 @@ jobs:
 
       - name: Check upstream
         id: check
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
           UP=$(git rev-parse upstream/main)
           LOCAL=$(git rev-parse origin/main)
-          echo "upstream/main = $UP"
-          echo "origin/main   = $LOCAL"
-          if [ "$UP" = "$LOCAL" ] && [ "${{ inputs.force }}" != "true" ]; then
-            echo "need=false" >> "$GITHUB_OUTPUT"
-            echo "上游没有新提交，跳过"
-          else
-            echo "need=true" >> "$GITHUB_OUTPUT"
-          fi
+          XT=$(git rev-parse origin/xt)
 
-      - name: Fast-forward main
-        if: steps.check.outputs.need == 'true'
-        run: |
-          git checkout -B main origin/main
-          git merge --ff-only upstream/main
-          git push origin main
-
-      - name: Rebase xt onto main
-        if: steps.check.outputs.need == 'true'
-        run: |
-          git checkout -B xt origin/xt
-          if ! git rebase main; then
-            git rebase --abort
-            echo "::error::rebase 冲突，已中止，未推送任何内容"
-            exit 1
-          fi
-
-      - name: Push xt
-        if: steps.check.outputs.need == 'true'
-        run: git push --force-with-lease origin xt
-
-      - name: Next version tag
-        id: ver
-        if: steps.check.outputs.need == 'true'
-        run: |
           # 上游版本取最新的形如 vX.Y.Z 的 tag，排除 Prerelease-Alpha 这类移动 tag
           UPVER=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
           UPVER=${UPVER#v}
@@ -100,55 +75,150 @@ jobs:
             exit 1
           fi
 
-          # 同一上游版本可能跟多次，迭代号顺延
-          LAST=$(git tag -l "v${UPVER}-xt.*" | sed 's/.*-xt\.//' | sort -n | tail -1)
-          NEXT=$(( ${LAST:-0} + 1 ))
-          TAG="v${UPVER}-xt.${NEXT}"
+          # 判断「当前上游版本是否已经发布完成」：要求 v<UPVER>-xt.N 最新 tag
+          # 1) 就在 origin/xt 顶端，2) 有对应的 GitHub Release。
+          # 这样「打了 tag 但构建/dispatch 失败」也会被识别为未完成，自动重试。
+          LAST_NUM=$(git tag -l "v${UPVER}-xt.*" | sed 's/.*-xt\.//' | sort -n | tail -1)
+          LAST_TAG=""
+          [ -n "$LAST_NUM" ] && LAST_TAG="v${UPVER}-xt.${LAST_NUM}"
 
-          echo "上游版本 $UPVER → 本次 $TAG"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Push tag
-        if: steps.check.outputs.need == 'true'
-        run: |
-          git tag "${{ steps.ver.outputs.tag }}"
-          git push origin "${{ steps.ver.outputs.tag }}"
-
-      - name: Trigger build
-        if: steps.check.outputs.need == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # 必须显式指定：本流程为了 fetch 加了名为 upstream 的 remote，
-          # gh 从 git remote 推断仓库时会挑到 MetaCubeX/ClashMetaForAndroid，
-          # 于是去上游仓库找 build-xt.yaml，报 404 not found on the default branch
-          GH_REPO: ${{ github.repository }}
-        run: |
-          # 用 GITHUB_TOKEN 推的 tag 不会触发 push 事件的工作流（GitHub 防递归），
-          # 所以必须显式 dispatch。tag 上面已经推好，build-xt 只负责挂 release。
-          gh workflow run build-xt.yaml --ref xt -f release-tag="${{ steps.ver.outputs.tag }}"
-
-      - name: Open issue on failure
-        if: failure()
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          TITLE="上游同步失败 $(date -u +%F)"
-          if gh issue list --state open --search "$TITLE in:title" --json title --jq '.[].title' | grep -qF "$TITLE"; then
-            echo "已有未关闭的同类 issue，跳过"
-            exit 0
+          RELEASED=false
+          if [ -n "$LAST_TAG" ] \
+            && [ "$(git rev-parse "${LAST_TAG}^{commit}")" = "$XT" ] \
+            && gh release view "$LAST_TAG" >/dev/null 2>&1; then
+            RELEASED=true
           fi
 
-          # 注意：这里不能用 heredoc。`run: |` 是块标量，内容行必须缩进，
-          # 而 heredoc 正文一旦顶格就会提前终止块标量，整个 workflow 变成无效文件
-          # （表现为 run 里 job 数为 0、页面没有 Run workflow 按钮）。
-          NL=$'\n'
-          BODY="定时同步上游 CMFA 失败，**未推送任何内容**，线上版本不受影响。"
-          BODY="${BODY}${NL}${NL}最常见原因是 rebase 冲突。本地执行："
-          BODY="${BODY}${NL}${NL}bash scripts/sync-upstream.sh"
-          BODY="${BODY}${NL}解决冲突后 git add <file> && git rebase --continue，再 git push --force-with-lease origin xt。"
-          BODY="${BODY}${NL}${NL}其他可能：workflow_dispatch 404（默认分支不是 xt）、上游 tag 解析失败。"
-          BODY="${BODY}${NL}详见 XT-NOTES.md 的「同步上游」章节。"
+          # 是否需要同步：main 落后上游，或 xt 还没基于最新 upstream/main。
+          # 不能只看 main —— 之前 main 先快进了、xt rebase 失败后，后续每次检查
+          # 都会误判「上游没有新提交」而永远跳过（2026-12-24 的 2.11.39 就卡住了）。
+          SYNC=false
+          REASON=""
+          if [ "$UP" != "$LOCAL" ]; then
+            SYNC=true; REASON="${REASON} main落后上游;"
+          fi
+          if ! git merge-base --is-ancestor "$UP" "$XT"; then
+            SYNC=true; REASON="${REASON} xt未基于最新main;"
+          fi
 
-          gh issue create --title "$TITLE" --body "$BODY"
+          NEED=false
+          if [ "$FORCE" = "true" ]; then
+            NEED=true; REASON="${REASON} force;"
+          elif [ "$SYNC" = "true" ]; then
+            NEED=true
+          elif [ "$RELEASED" != "true" ]; then
+            NEED=true; REASON="${REASON} 上游${UPVER}尚未发布(${LAST_TAG:-无tag});"
+          fi
 
+          echo "upstream/main = $UP"
+          echo "origin/main   = $LOCAL"
+          echo "origin/xt     = $XT"
+          echo "上游版本=$UPVER 最近tag=${LAST_TAG:-无} 已发布=$RELEASED"
+          echo "sync=$SYNC need=$NEED 原因:${REASON:-无}"
+
+          echo "need=$NEED"   >> "$GITHUB_OUTPUT"
+          echo "sync=$SYNC"   >> "$GITHUB_OUTPUT"
+          echo "upver=$UPVER" >> "$GITHUB_OUTPUT"
+
+      - name: Fast-forward main (local only)
+        if: steps.check.outputs.need == 'true'
+        run: |
+          # 只改本地 main，**不推送**：等 rebase 成功后再推。
+          # 先推 main 的话，rebase 失败后远端 main 已等于上游，下一轮就会被误判跳过。
+          git checkout -B main origin/main
+          git merge --ff-only upstream/main
+
+      - name: Rebase xt onto main
+        if: steps.check.outputs.need == 'true'
+        run: |
+          git checkout -B xt origin/xt
+          if ! git rebase main; then
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflict-files.txt" || true
+            git rebase --abort
+            echo "::error::rebase 冲突，已中止，未推送任何内容"
+            cat "$RUNNER_TEMP/conflict-files.txt" || true
+            exit 1
+          fi
+
+      - name: Push main and xt
+        if: steps.check.outputs.need == 'true'
+        run: |
+          git push origin main
+          git push --force-with-lease origin xt
+
+      - name: Decide release
+        id: rel
+        if: steps.check.outputs.need == 'true'
+        env:
+          FORCE: ${{ inputs.force }}
+          UPVER: ${{ steps.check.outputs.upver }}
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          LAST_NUM=$(git tag -l "v${UPVER}-xt.*" | sed 's/.*-xt\.//' | sort -n | tail -1)
+          LAST_TAG=""
+          [ -n "$LAST_NUM" ] && LAST_TAG="v${UPVER}-xt.${LAST_NUM}"
+
+          TAG_AT_HEAD=false
+          if [ -n "$LAST_TAG" ] && [ "$(git rev-parse "${LAST_TAG}^{commit}")" = "$HEAD_SHA" ]; then
+            TAG_AT_HEAD=true
+          fi
+          HAS_RELEASE=false
+          if [ -n "$LAST_TAG" ] && gh release view "$LAST_TAG" >/dev/null 2>&1; then
+            HAS_RELEASE=true
+          fi
+
+          ACTION=none
+          TAG=""
+          if [ "$FORCE" = "true" ]; then
+            ACTION=new
+          elif [ "$TAG_AT_HEAD" = "true" ] && [ "$HAS_RELEASE" = "true" ]; then
+            ACTION=none
+          elif [ "$TAG_AT_HEAD" = "true" ]; then
+            # tag 已在 xt 顶端但没有 release：上次构建/触发失败，复用该 tag 重跑构建
+            ACTION=rebuild
+            TAG="$LAST_TAG"
+          else
+            ACTION=new
+          fi
+
+          if [ "$ACTION" = "new" ]; then
+            NEXT=$(( ${LAST_NUM:-0} + 1 ))
+            TAG="v${UPVER}-xt.${NEXT}"
+          fi
+
+          echo "action=$ACTION tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "发布决策: action=$ACTION tag=${TAG:-无}"
+
+      - name: Push tag
+        if: steps.rel.outputs.action == 'new'
+        run: |
+          git tag "${{ steps.rel.outputs.tag }}"
+          git push origin "${{ steps.rel.outputs.tag }}"
+
+      - name: Trigger build
+        if: steps.rel.outputs.action != 'none'
+        run: |
+          # 用 GITHUB_TOKEN 推的 tag 不会触发 push 事件的工作流（GitHub 防递归），
+          # 所以必须显式 dispatch；用 tag 作为 ref，保证构建的就是该 tag 的提交。
+          gh workflow run build-xt.yaml --ref "${{ steps.rel.outputs.tag }}" -f release-tag="${{ steps.rel.outputs.tag }}"
+
+      - name: Failure summary
+        if: failure()
+        run: |
+          # 仓库 Issues 已关闭，没法再靠 gh issue create 通知（之前那一步自己也挂了）。
+          # 改为把失败信息写进 run 的 Summary 页，同时保留 job 红叉让 Actions 列表可见。
+          {
+            echo "## 上游同步失败"
+            echo ""
+            echo "请查看上方日志定位失败步骤。"
+            echo "若失败在 Rebase 步骤，远端 main / xt / tag 均未被改动，下一小时会自动重试。"
+            echo ""
+            if [ -s "$RUNNER_TEMP/conflict-files.txt" ]; then
+              echo "### 冲突文件"
+              echo '```'
+              cat "$RUNNER_TEMP/conflict-files.txt"
+              echo '```'
+              echo ""
+              echo "本地复现：\`bash scripts/sync-upstream.sh\`，解决冲突后 \`git push --force-with-lease origin xt\`。"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
