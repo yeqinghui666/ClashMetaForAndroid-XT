@@ -17,6 +17,11 @@ on:
   schedule:
     # 每小时第 23 分钟，避开整点高峰
     - cron: '23 * * * *'
+  # GitHub 的 schedule 实测经常被推迟/跳过（4~8 小时才跑一次），
+  # 推送到 xt 时立即检查一次，弥补调度延迟；CI 内用 GITHUB_TOKEN 推送的
+  # 分支/tag 不会触发本事件（GitHub 防递归），不会形成循环。
+  push:
+    branches: [xt]
   workflow_dispatch:
     inputs:
       force:
